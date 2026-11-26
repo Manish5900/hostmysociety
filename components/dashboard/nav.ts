@@ -1,0 +1,28 @@
+import { Building2Icon, LayoutDashboardIcon, LifeBuoyIcon, SettingsIcon, type LucideIcon } from "lucide-react"
+import { DASHBOARD_ROLES, UserRole } from "@/lib/constants/roles"
+
+export type NavItem = { title: string; href: string; icon: LucideIcon; roles: readonly UserRole[] }
+
+/** Sidebar items; each is shown only to the listed roles. Pages enforce the same roles server side. */
+export const DASHBOARD_NAV: NavItem[] = [
+  { title: "Dashboard", href: "/dashboard", icon: LayoutDashboardIcon, roles: DASHBOARD_ROLES },
+  { title: "Societies", href: "/societies", icon: Building2Icon, roles: [UserRole.SuperAdmin] },
+  { title: "Settings", href: "/settings", icon: SettingsIcon, roles: DASHBOARD_ROLES },
+]
+
+/** Pages reachable outside the sidebar (e.g. from the user menu) that still need a header title. */
+const EXTRA_PAGES: NavItem[] = [
+  { title: "Help", href: "/help", icon: LifeBuoyIcon, roles: DASHBOARD_ROLES },
+  { title: "Onboard society", href: "/societies/add", icon: Building2Icon, roles: [UserRole.SuperAdmin] },
+]
+
+export const getNavForRole = (role: UserRole) => DASHBOARD_NAV.filter((item) => item.roles.includes(role))
+
+export const isActivePath = (pathname: string, href: string) =>
+  href === "/dashboard" ? pathname === href : pathname === href || pathname.startsWith(`${href}/`)
+
+/** Title of the most specific page matching the path (e.g. /societies/new beats /societies). */
+export const getPageTitle = (pathname: string) =>
+  [...DASHBOARD_NAV, ...EXTRA_PAGES]
+    .filter((item) => isActivePath(pathname, item.href))
+    .sort((a, b) => b.href.length - a.href.length)[0]?.title ?? "Dashboard"
