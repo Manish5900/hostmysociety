@@ -1,6 +1,6 @@
 import mongoose, { type InferSchemaType, type Model } from "mongoose"
 import { SOCIETY_STATUS } from "@/lib/constants/config"
-import { SocietyType } from "@/lib/constants/society"
+import { DEFAULT_NO_OF_ADMIN_ALLOWED, SocietyType } from "@/lib/constants/society"
 import { apiJsonOptions } from "@/models/json"
 
 const societySchema = new mongoose.Schema(
@@ -44,6 +44,8 @@ const societySchema = new mongoose.Schema(
       email: { type: String, trim: true, lowercase: true },
       phone: { type: String, trim: true },
     },
+    // Most active admins the society may have; set per society in the database.
+    adminAllowed: { type: Number, default: DEFAULT_NO_OF_ADMIN_ALLOWED, min: 1 },
     status: {
       type: String,
       enum: Object.values(SOCIETY_STATUS),

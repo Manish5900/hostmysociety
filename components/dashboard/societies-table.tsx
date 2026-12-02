@@ -7,6 +7,7 @@ import { Building2Icon, SearchIcon, XIcon } from "lucide-react"
 import { SocietyRowActions } from "@/components/dashboard/societies/society-row-actions"
 import { SocietyStatusBadge } from "@/components/dashboard/societies/society-status-badge"
 import { DataTable, type DataTableColumn } from "@/components/shared/data-table"
+import { DateTime } from "@/components/shared/date-time"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
@@ -17,8 +18,6 @@ import type { SocietyListItem } from "@/lib/services/society.service"
 const PAGE_SIZE = 10
 
 type SocietyRow = SocietyListItem
-
-const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" })
 
 const columns: DataTableColumn<SocietyRow>[] = [
   {
@@ -65,8 +64,7 @@ const columns: DataTableColumn<SocietyRow>[] = [
   {
     id: "onboarded",
     header: "Onboarded",
-    className: "text-muted-foreground",
-    cell: (society) => dateFormat.format(new Date(society.createdAt)),
+    cell: (society) => <DateTime value={society.createdAt} />,
   },
   { id: "actions", header: "Actions", align: "center", cell: (society) => <SocietyRowActions society={society} /> },
 ]

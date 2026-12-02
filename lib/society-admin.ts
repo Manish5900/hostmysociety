@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { ApiError } from "@/lib/api"
 import { hashPassword } from "@/lib/auth/password"
 import { UserRole } from "@/lib/constants/roles"
+import { DEFAULT_NO_OF_ADMIN_ALLOWED } from "@/lib/constants/society"
 import { SOCIETY_STATUS } from "@/lib/constants/config"
 import { sendSocietyAdminInviteEmail, sendSocietyCredentialsEmail } from "@/lib/mail"
 import type { SocietyAdminValues } from "@/lib/validations/admin"
@@ -17,7 +18,7 @@ export type AdminRecipient = "admin" | "society"
 export type PendingAdmin = { admin: UserDocument; tempPassword: string; recipient: AdminRecipient }
 
 // Random part plus fixed suffix so it always satisfies the password rules.
-const generateTempPassword = () => `${randomBytes(9).toString("base64url")}Aa1`
+export const generateTempPassword = () => `${randomBytes(9).toString("base64url")}Aa1`
 
 /**
  * Throws if the email belongs to someone who can't become this society's admin.
@@ -87,6 +88,25 @@ export async function activateSocietyOnAdminSignIn(user: { role: string; society
   await Society.updateOne({ _id: user.society, status: SOCIETY_STATUS.INVITED }, { status: SOCIETY_STATUS.ACTIVE })
 }
 
+/** Active admin accounts of the society (deactivated admins don't take a slot). */
+export const countSocietyAdmins = (societyId: string) =>
+  User.countDocuments({ society: societyId, role: UserRole.Admin, isActive: true })
+
+/** How many more admins the society may get, from its `adminAllowed`. */
+export async function adminSlotsLeft(society: { _id: unknown; adminAllowed?: number | null }) {
+  const allowed = society.adminAllowed ?? DEFAULT_NO_OF_ADMIN_ALLOWED
+  return Math.max(0, allowed - (await countSocietyAdmins(String(society._id))))
+}
+
+/** Throws when the society already has as many admins as its `adminAllowed`. */
+export async function assertAdminSlot(society: { _id: unknown; adminAllowed?: number | null }) {
+  if ((await adminSlotsLeft(society)) > 0) return
+  const allowed = society.adminAllowed ?? DEFAULT_NO_OF_ADMIN_ALLOWED
+  throw new ApiError(409, `This society already has ${allowed} admin${allowed === 1 ? "" : "s"}, the most allowed.`, {
+    role: ["Admin limit reached"],
+  })
+}
+
 /**
  * Onboards an admin for an existing society.
  * A member of the same society is promoted; otherwise a new account is created
@@ -98,6 +118,7 @@ export async function onboardSocietyAdmin(
   values: SocietyAdminValues
 ): Promise<{ admin: UserDocument; emailSent: boolean }> {
   const existing = await assertCanBeSocietyAdmin(values.email, String(society._id))
+  if (existing?.role !== UserRole.Admin) await assertAdminSlot(society)
   if (existing) {
     existing.role = UserRole.Admin
     return { admin: await existing.save(), emailSent: true }
@@ -129,7 +150,11 @@ export async function findSocietyAdmin(societyId: string, adminId: string) {
   return admin
 }
 
-type SocietyWithContact = SocietyRef & { status?: string | null; contact?: { email?: string | null } | null }
+type SocietyWithContact = SocietyRef & {
+  status?: string | null
+  adminAllowed?: number | null
+  contact?: { email?: string | null } | null
+}
 
 /** Emails one admin a fresh password. Returns whether it was sent. */
 async function inviteAdmin(society: SocietyWithContact, admin: UserDocument) {

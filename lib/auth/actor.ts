@@ -30,3 +30,7 @@ export function assertSocietyAccess(actor: Actor, societyId: string) {
 export function assertSuperAdmin(actor: Actor) {
   if (actor.kind !== "super-admin") throw new ApiError(403, "Super admin access required")
 }
+
+/** The caller's role; the env super admin key counts as super admin. */
+export const actorRole = (actor: Actor): UserRole =>
+  actor.kind === "super-admin" ? UserRole.SuperAdmin : (actor.user.role as UserRole)

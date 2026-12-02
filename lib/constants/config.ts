@@ -38,3 +38,17 @@ export const ADMIN_STATUS_LABELS: Record<AdminStatus, string> = {
   email_failed: "Email failed",
   inactive: "Inactive",
 }
+
+/** Invitation status of an invited account (admin or member), derived from the account. */
+export const accountStatus = (user: {
+  isActive?: boolean | null
+  lastLoginAt?: Date | null
+  inviteEmailFailed?: boolean | null
+}): AdminStatus =>
+  !user.isActive
+    ? ADMIN_STATUS.INACTIVE
+    : user.lastLoginAt
+      ? ADMIN_STATUS.ACTIVE
+      : user.inviteEmailFailed
+        ? ADMIN_STATUS.EMAIL_FAILED
+        : ADMIN_STATUS.PENDING

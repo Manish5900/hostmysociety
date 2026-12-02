@@ -137,3 +137,29 @@ export function sendSocietyCredentialsEmail(to: string, societyName: string, tem
     credentialsHtml(content)
   )
 }
+
+/** Sent to someone invited from the Members page (committee member, owner, tenant, ...). */
+export function sendMemberInviteEmail(
+  to: string,
+  firstName: string,
+  societyName: string,
+  roleLabel: string,
+  tempPassword: string
+) {
+  const content: CredentialsEmail = {
+    greeting: `Hi ${firstName},`,
+    intro: [
+      `You have been invited to ${societyName} on SocietyHub as ${roleLabel}.`,
+      "Use the details below to sign in, then change your password from Settings.",
+    ],
+    email: to,
+    tempPassword,
+  }
+  return sendMail(
+    to,
+    `You're invited to ${societyName} on SocietyHub`,
+    credentialsText(content),
+    `Member password for ${to}: ${tempPassword}`,
+    credentialsHtml(content)
+  )
+}

@@ -1,7 +1,7 @@
 "use client"
 
 import type { MouseEvent, ReactNode } from "react"
-import { InboxIcon } from "lucide-react"
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, InboxIcon } from "lucide-react"
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import {
   Pagination,
@@ -31,7 +31,14 @@ export type DataTableColumn<T> = {
   className?: string
   /** Extra classes for the header cell. */
   headerClassName?: string
+  /** Makes the header a sort button (needs `sort` and `onSortChange` on the table). */
+  sortable?: boolean
 }
+
+export type SortDirection = "asc" | "desc"
+
+/** Current sort: the column id and direction. */
+export type DataTableSort = { id: string; direction: SortDirection }
 
 export type DataTablePaginationProps = {
   page: number
@@ -56,6 +63,10 @@ type DataTableProps<T> = {
   onRowClick?: (row: T) => void
   /** Omit to hide pagination. Hidden automatically when there is only one page. */
   pagination?: DataTablePaginationProps
+  /** Sorted column; sorting itself is up to the caller (e.g. the API). */
+  sort?: DataTableSort
+  /** Called when a sortable header is clicked: first click sorts ascending, then toggles. */
+  onSortChange?: (sort: DataTableSort) => void
   className?: string
 }
 
@@ -73,6 +84,8 @@ export function DataTable<T>({
   empty,
   onRowClick,
   pagination,
+  sort,
+  onSortChange,
   className,
 }: DataTableProps<T>) {
   function handleRowClick(row: T, event: MouseEvent<HTMLTableRowElement>) {
@@ -100,7 +113,21 @@ export function DataTable<T>({
                   key={column.id}
                   className={cn("font-semibold text-muted-foreground", ALIGN[column.align ?? "left"], column.headerClassName)}
                 >
-                  {column.header}
+                  {column.sortable && onSortChange ? (
+                    <SortButton
+                      label={column.header}
+                      direction={sort?.id === column.id ? sort.direction : undefined}
+                      align={column.align}
+                      onClick={() =>
+                        onSortChange({
+                          id: column.id,
+                          direction: sort?.id === column.id && sort.direction === "asc" ? "desc" : "asc",
+                        })
+                      }
+                    />
+                  ) : (
+                    column.header
+                  )}
                 </TableHead>
               ))}
             </TableRow>
@@ -201,5 +228,38 @@ export function DataTablePagination({ page, totalPages, onPageChange, className 
         </PaginationItem>
       </PaginationContent>
     </Pagination>
+  )
+}
+
+/** Header button with the sort direction; the arrow is faint until the column is sorted. */
+function SortButton({
+  label,
+  direction,
+  align,
+  onClick,
+}: {
+  label: ReactNode
+  direction?: SortDirection
+  align?: keyof typeof ALIGN
+  onClick: () => void
+}) {
+  const Icon = direction === "asc" ? ArrowUpIcon : direction === "desc" ? ArrowDownIcon : ArrowUpDownIcon
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-sort={direction === "asc" ? "ascending" : direction === "desc" ? "descending" : undefined}
+      className={cn(
+        "-mx-1.5 inline-flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 font-semibold hover:bg-muted hover:text-foreground",
+        direction && "text-foreground",
+        align === "right" && "flex-row-reverse"
+      )}
+    >
+      {label}
+      <Icon className={cn("size-3.5", !direction && "opacity-50")} aria-hidden />
+      <span className="sr-only">
+        {direction ? `, sorted ${direction === "asc" ? "ascending" : "descending"}` : ", sortable"}
+      </span>
+    </button>
   )
 }

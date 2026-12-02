@@ -54,3 +54,6 @@ export const getStateLabel = (value: string) => INDIAN_STATES.find((state) => st
 /** Normalises a stored state (code, or a full name from older records) to its code, or "" if unknown. */
 export const toStateCode = (value: string) =>
   INDIAN_STATES.find((state) => state.value === value || state.label.toLowerCase() === value.toLowerCase())?.value ?? ""
+
+/** The app only serves India: every date and time is shown in IST, whatever the server or browser time zone. */
+export const APP_TIME_ZONE = "Asia/Kolkata"

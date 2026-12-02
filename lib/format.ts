@@ -1,0 +1,35 @@
+import { APP_TIME_ZONE } from "@/lib/constants/app"
+
+// All in IST (see APP_TIME_ZONE), so server and browser render the same text.
+const timeZone = APP_TIME_ZONE
+const dayMonth = new Intl.DateTimeFormat("en-IN", { timeZone, day: "numeric", month: "short" })
+const dayMonthYear = new Intl.DateTimeFormat("en-IN", { timeZone, day: "numeric", month: "short", year: "numeric" })
+const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit", hour12: true })
+const year = new Intl.DateTimeFormat("en-IN", { timeZone, year: "numeric" })
+
+/** "2 Dec, 3:23 PM" in IST (the year is added when it isn't the current one: "2 Dec 2025, 3:23 PM"). */
+export function formatDateTime(value: string | Date) {
+  const date = new Date(value)
+  const day = year.format(date) === year.format(new Date()) ? dayMonth : dayMonthYear
+  return `${day.format(date)}, ${time.format(date)}`
+}
+
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" })
+
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 24 * 60 * 60],
+  ["month", 30 * 24 * 60 * 60],
+  ["week", 7 * 24 * 60 * 60],
+  ["day", 24 * 60 * 60],
+  ["hour", 60 * 60],
+  ["minute", 60],
+]
+
+/** "just now", "10 minutes ago", "yesterday", "3 weeks ago". */
+export function timeAgo(value: string | Date) {
+  const seconds = Math.round((new Date(value).getTime() - Date.now()) / 1000)
+  for (const [unit, size] of UNITS) {
+    if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit)
+  }
+  return "just now"
+}

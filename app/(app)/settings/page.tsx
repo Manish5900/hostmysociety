@@ -1,10 +1,12 @@
+import { HouseDetailsCard } from "@/components/settings/house-details-card"
 import { ChangePasswordDialog } from "@/components/shared/change-password-dialog"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { requireUser } from "@/lib/auth/guards"
-import { USER_ROLE_LABELS } from "@/lib/constants/roles"
+import { canRequestHouse } from "@/lib/constants/requests"
+import { USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
 
 export default async function SettingsPage() {
   const user = await requireUser()
@@ -50,6 +52,11 @@ export default async function SettingsPage() {
           </dl>
         </CardContent>
       </Card>
+
+      {canRequestHouse(user.role) && <HouseDetailsCard
+          linkedToSociety={!!user.society}
+          owner={user.role === UserRole.Owner ? { id: user._id.toString(), fullName: user.fullName } : undefined}
+        />}
 
       <Card>
         <CardHeader>

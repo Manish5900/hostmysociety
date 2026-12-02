@@ -1,4 +1,5 @@
 import mongoose, { type HydratedDocument, type InferSchemaType, type Model } from "mongoose"
+import { OCCUPANCY } from "@/lib/constants/requests"
 import { UserRole } from "@/lib/constants/roles"
 import { apiJsonOptions } from "@/models/json"
 
@@ -12,11 +13,15 @@ const userSchema = new mongoose.Schema(
     society: { type: mongoose.Schema.Types.ObjectId, ref: "Society", index: true },
     block: { type: String, trim: true },
     houseNumber: { type: String, trim: true },
+    // Owners: who lives in their house (see OCCUPANCY). Changed through an approved request.
+    occupancy: { type: String, enum: Object.values(OCCUPANCY) },
     isActive: { type: Boolean, default: true },
     // Bumped on every password change/reset to invalidate previously issued JWTs.
     tokenVersion: { type: Number, default: 0 },
     lastLoginAt: { type: Date },
-    // Society admins: true when the last invitation email couldn't be sent.
+    // Who invited this account from the Members page (unset for sign-ups and admins).
+    invitedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+    // Society admins and invited members: true when the last invitation email couldn't be sent.
     inviteEmailFailed: { type: Boolean, default: false },
     passwordReset: {
       type: {
@@ -72,5 +77,6 @@ export function toPublicUser(user: UserDocument) {
     society: user.society?.toString() ?? null,
     block: user.block ?? null,
     houseNumber: user.houseNumber ?? null,
+    occupancy: user.occupancy ?? null,
   }
 }

@@ -1,6 +1,6 @@
 import { ApiError } from "@/lib/api"
 import { toStateCode } from "@/lib/constants/app"
-import { ADMIN_STATUS, type AdminStatus } from "@/lib/constants/config"
+import { accountStatus } from "@/lib/constants/config"
 import { UserRole } from "@/lib/constants/roles"
 import type { SocietyType } from "@/lib/constants/society"
 import { connectDB } from "@/lib/db"
@@ -31,16 +31,7 @@ export async function findSociety(societyId: string) {
 export async function findSocietyAdmins(societyId: string) {
   await connectDB()
   const admins = await User.find({ society: societyId, role: UserRole.Admin }).sort({ createdAt: 1 })
-  return admins.map((admin) => ({
-    ...toPublicUser(admin),
-    status: (!admin.isActive
-      ? ADMIN_STATUS.INACTIVE
-      : admin.lastLoginAt
-        ? ADMIN_STATUS.ACTIVE
-        : admin.inviteEmailFailed
-          ? ADMIN_STATUS.EMAIL_FAILED
-          : ADMIN_STATUS.PENDING) as AdminStatus,
-  }))
+  return admins.map((admin) => ({ ...toPublicUser(admin), status: accountStatus(admin) }))
 }
 
 export type SocietyAdmin = Awaited<ReturnType<typeof findSocietyAdmins>>[number]

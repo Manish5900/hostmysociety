@@ -38,15 +38,20 @@ type SocietyAdminsCardProps = {
   admins: SocietyAdmin[]
   /** False for an inactive society: admins can't be added or re-invited. */
   canInvite: boolean
+  /** The society's `adminAllowed`: most active admins it may have. */
+  adminLimit: number
 }
 
 /** Admins of a society with add, edit and resend invitation. */
-export function SocietyAdminsCard({ societyId, admins, canInvite }: SocietyAdminsCardProps) {
+export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: SocietyAdminsCardProps) {
   const router = useRouter()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<SocietyAdmin>()
   const [resending, setResending] = useState<SocietyAdmin>()
   const { resendInvitation, isResending } = useResendAdminInvitation(societyId)
+  // Deactivated admins don't take a slot.
+  const activeAdmins = admins.filter((admin) => admin.status !== ADMIN_STATUS.INACTIVE).length
+  const limitReached = activeAdmins >= adminLimit
 
   function openForm(admin?: SocietyAdmin) {
     setEditing(admin)
@@ -70,14 +75,24 @@ export function SocietyAdminsCard({ societyId, admins, canInvite }: SocietyAdmin
       <CardHeader>
         <CardTitle>Admins</CardTitle>
         <CardDescription>
-          Invitations are sent per admin. Pending admins haven&apos;t signed in yet; resend if they lost the email or
+          {activeAdmins} of {adminLimit} admins. Invitations are sent per admin. Pending admins haven&apos;t signed in yet; resend if they lost the email or
           it failed.
         </CardDescription>
         <CardAction>
-          <Button variant="outline" className="cursor-pointer" disabled={!canInvite} onClick={() => openForm()}>
-            <PlusIcon />
-            Add admin
-          </Button>
+          <Tooltip>
+            <TooltipTrigger render={<span className="inline-flex" />}>
+              <Button
+                variant="outline"
+                className="cursor-pointer"
+                disabled={!canInvite || limitReached}
+                onClick={() => openForm()}
+              >
+                <PlusIcon />
+                Add admin
+              </Button>
+            </TooltipTrigger>
+            {limitReached && <TooltipContent>This society already has {adminLimit} admins, the most allowed</TooltipContent>}
+          </Tooltip>
         </CardAction>
       </CardHeader>
       <CardContent>

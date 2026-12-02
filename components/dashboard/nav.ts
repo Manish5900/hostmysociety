@@ -1,5 +1,5 @@
-import { Building2Icon, LayoutDashboardIcon, LifeBuoyIcon, SettingsIcon, type LucideIcon } from "lucide-react"
-import { DASHBOARD_ROLES, UserRole } from "@/lib/constants/roles"
+import { Building2Icon, InboxIcon, LayoutDashboardIcon, LifeBuoyIcon, SettingsIcon, UsersIcon, type LucideIcon } from "lucide-react"
+import { DASHBOARD_ROLES, MEMBER_MANAGER_ROLES, UserRole } from "@/lib/constants/roles"
 
 export type NavItem = { title: string; href: string; icon: LucideIcon; roles: readonly UserRole[] }
 
@@ -7,6 +7,8 @@ export type NavItem = { title: string; href: string; icon: LucideIcon; roles: re
 export const DASHBOARD_NAV: NavItem[] = [
   { title: "Dashboard", href: "/dashboard", icon: LayoutDashboardIcon, roles: DASHBOARD_ROLES },
   { title: "Societies", href: "/societies", icon: Building2Icon, roles: [UserRole.SuperAdmin] },
+  { title: "Members", href: "/members", icon: UsersIcon, roles: MEMBER_MANAGER_ROLES },
+  { title: "Requests", href: "/requests", icon: InboxIcon, roles: DASHBOARD_ROLES },
   { title: "Settings", href: "/settings", icon: SettingsIcon, roles: DASHBOARD_ROLES },
 ]
 

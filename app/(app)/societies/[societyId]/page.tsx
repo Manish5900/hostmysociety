@@ -4,6 +4,7 @@ import { ArrowLeftIcon, PencilIcon } from "lucide-react"
 import { SocietyMoreActions } from "@/components/dashboard/societies/society-more-actions"
 import { SocietyAdminsCard } from "@/components/dashboard/societies/society-admins-card"
 import { SocietyStatusBadge } from "@/components/dashboard/societies/society-status-badge"
+import { DateTime } from "@/components/shared/date-time"
 import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
@@ -11,10 +12,8 @@ import { requireUser } from "@/lib/auth/guards"
 import { getStateLabel } from "@/lib/constants/app"
 import { SOCIETY_STATUS } from "@/lib/constants/config"
 import { UserRole } from "@/lib/constants/roles"
-import { SOCIETY_TYPE_LABELS, SocietyType } from "@/lib/constants/society"
+import { DEFAULT_NO_OF_ADMIN_ALLOWED, SOCIETY_TYPE_LABELS, SocietyType } from "@/lib/constants/society"
 import { findSocietyAdmins, getSociety } from "@/lib/society"
-
-const dateFormat = new Intl.DateTimeFormat("en-IN", { day: "2-digit", month: "short", year: "numeric" })
 
 const floorLabel = (floorNumber: number) => (floorNumber === 0 ? "G" : String(floorNumber))
 
@@ -39,7 +38,7 @@ export default async function SocietyDetailsPage({ params }: PageProps<"/societi
     { label: "Registration number", value: society.regNumber || "—" },
     { label: "Total houses", value: society.totalSocietyHouses.toLocaleString("en-IN") },
     { label: "Blocks", value: society.blocks.length },
-    { label: "Onboarded", value: dateFormat.format(society.createdAt) },
+    { label: "Onboarded", value: <DateTime value={society.createdAt} className="[&>span:first-child]:text-foreground" /> },
     {
       label: "Address",
       value: [address.line1, address.line2, `${address.city}, ${address.state} ${address.pincode}`]
@@ -128,6 +127,7 @@ export default async function SocietyDetailsPage({ params }: PageProps<"/societi
           societyId={societyId}
           admins={admins}
           canInvite={society.status !== SOCIETY_STATUS.INACTIVE}
+          adminLimit={society.adminAllowed ?? DEFAULT_NO_OF_ADMIN_ALLOWED}
         />
       </div>
     </>

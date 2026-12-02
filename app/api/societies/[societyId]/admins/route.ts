@@ -1,7 +1,8 @@
 import { json, parseBody, route } from "@/lib/api"
 import { assertSocietyAccess, assertSuperAdmin, requireActor } from "@/lib/auth/actor"
 import { findSociety, findSocietyAdmins } from "@/lib/society"
-import { onboardSocietyAdmin } from "@/lib/society-admin"
+import { createAddRequest } from "@/lib/requests"
+import { UserRole } from "@/lib/constants/roles"
 import { societyAdminSchema } from "@/lib/validations/admin"
 import { toPublicUser } from "@/models/user"
 
@@ -20,11 +21,14 @@ export const GET = route(async (request, ctx: Context) => {
  * Responds with `{ message, emailSent, data: admin }`.
  */
 export const POST = route(async (request, ctx: Context) => {
-  assertSuperAdmin(await requireActor(request))
+  const actor = await requireActor(request)
+  assertSuperAdmin(actor)
   const { societyId } = await ctx.params
   const values = await parseBody(request, societyAdminSchema)
   const society = await findSociety(societyId)
-  const { admin, emailSent } = await onboardSocietyAdmin(society, values)
+  // Logged in Requests as an "Add admin" approved by the super admin.
+  const { member, emailSent } = await createAddRequest(actor, society, { ...values, role: UserRole.Admin })
+  const admin = member!
   const message = emailSent
     ? `${admin.fullName} added. Sign-in details sent to ${admin.email}.`
     : `${admin.fullName} added, but the invitation email couldn't be sent. Use Resend invitation.`
