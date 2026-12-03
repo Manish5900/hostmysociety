@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { Loader2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { FormField } from "@/components/auth/form-field"
+import { defaultHouseKey, HouseSelect } from "@/components/shared/house-select"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,11 +33,12 @@ import { useRaiseRequest } from "@/hooks/api/useRequests"
 import { ApiClientError } from "@/lib/api-client"
 import { formatHouse, REQUEST_TYPE } from "@/lib/constants/requests"
 import { UserRole } from "@/lib/constants/roles"
+import { findHouse, parseHouseKey, type HouseRef } from "@/lib/houses"
 import type { MemberListItem } from "@/lib/services/member.service"
 import { personSchema, type PersonValues } from "@/lib/validations/request"
 
-/** The member a removal or change is about. */
-export type ChangeableMember = Pick<MemberListItem, "id" | "fullName" | "role" | "block" | "houseNumber">
+/** The member a removal or change is about; `house` fixes which of their houses (else picked when they have several). */
+export type ChangeableMember = Pick<MemberListItem, "id" | "fullName" | "role" | "houses"> & { house?: HouseRef }
 
 type DialogProps = {
   member?: ChangeableMember
@@ -46,19 +48,59 @@ type DialogProps = {
 }
 
 const roleWord = (member?: ChangeableMember) => (member?.role === UserRole.Owner ? "owner" : "tenant")
-const houseOf = (member?: ChangeableMember) => formatHouse(member?.block, member?.houseNumber) || "their house"
+
+/** Which house the dialog acts on: fixed, the only one, or picked from a select. */
+function useHouseChoice(member?: ChangeableMember) {
+  const houses = member?.houses ?? []
+  const [key, setKey] = useState(() => defaultHouseKey(houses, member?.house))
+  const [error, setError] = useState<string>()
+  const house = key ? (findHouse(houses, parseHouseKey(key)) ?? parseHouseKey(key)) : undefined
+  return {
+    house,
+    label: house ? formatHouse(house.block, house.houseNumber) : houses.length ? "the selected house" : "their house",
+    /** No house fixed and several to choose from. */
+    picker:
+      !member?.house && houses.length > 1 ? (
+        <HouseSelect
+          id="change-house"
+          houses={houses}
+          value={key}
+          onChange={(next) => {
+            setKey(next)
+            setError(undefined)
+          }}
+          error={error}
+        />
+      ) : null,
+    /** Payload value, or false (and an error shown) when one still has to be picked. */
+    validate(): { block: string; houseNumber: string } | undefined | false {
+      if (houses.length > 1 && !house) {
+        setError("Select a house")
+        return false
+      }
+      return house ? { block: house.block ?? "", houseNumber: house.houseNumber } : undefined
+    },
+  }
+}
+
+const othersNote = (member?: ChangeableMember) =>
+  (member?.houses.length ?? 0) > 1 ? " Their other houses stay as they are." : " Their account is deactivated."
 
 /** Confirms removing an owner or tenant (deactivates the account), or sends that as a request. */
 export function RemoveMemberDialog({ member, needsApproval, onOpenChange }: DialogProps) {
   const { raiseRequest, isRaising } = useRaiseRequest()
   const [note, setNote] = useState("")
+  const choice = useHouseChoice(member)
 
   async function confirm() {
     if (!member) return
+    const house = choice.validate()
+    if (house === false) return
     try {
       const { message } = await raiseRequest({
         type: member.role === UserRole.Owner ? REQUEST_TYPE.REMOVE_OWNER : REQUEST_TYPE.REMOVE_TENANT,
         memberId: member.id,
+        house,
         note: note.trim(),
       })
       toast.success(message)
@@ -77,10 +119,12 @@ export function RemoveMemberDialog({ member, needsApproval, onOpenChange }: Dial
           </AlertDialogTitle>
           <AlertDialogDescription>
             {needsApproval
-              ? `A request is sent to the admin and committee. Once approved, ${member?.fullName}'s account is deactivated and removed from ${houseOf(member)}.`
-              : `${member?.fullName}'s account is deactivated and removed from ${houseOf(member)}.`}
+              ? `A request is sent to the admin and committee. Once approved, ${member?.fullName} is removed from ${choice.label}.`
+              : `${member?.fullName} is removed from ${choice.label}.`}
+            {othersNote(member)}
           </AlertDialogDescription>
         </AlertDialogHeader>
+        {choice.picker}
         <Field>
           <FieldLabel htmlFor="remove-note">Note (optional)</FieldLabel>
           <Textarea
@@ -108,8 +152,9 @@ export function RemoveMemberDialog({ member, needsApproval, onOpenChange }: Dial
 const empty: PersonValues = { firstName: "", lastName: "", email: "" }
 
 /**
- * Replaces an owner or tenant with a new person for the same house: the new person is invited and the old account
- * deactivated. Sent as a request when it needs approval. Remount (new `key`) to start blank.
+ * Replaces an owner or tenant of one house with a new person: the house goes to the new person (added to their
+ * account if they already have one here, else they're invited) and the old member is removed from it.
+ * Sent as a request when it needs approval. Remount (new `key`) to start blank.
  */
 export function ChangeMemberDialog({
   member,
@@ -122,6 +167,7 @@ export function ChangeMemberDialog({
 }) {
   const { raiseRequest } = useRaiseRequest()
   const [note, setNote] = useState("")
+  const choice = useHouseChoice(member)
   const {
     register,
     setError,
@@ -131,10 +177,13 @@ export function ChangeMemberDialog({
 
   async function onSubmit(person: PersonValues) {
     if (!member) return
+    const house = choice.validate()
+    if (house === false) return
     try {
       const { message } = await raiseRequest({
         type: member.role === UserRole.Owner ? REQUEST_TYPE.CHANGE_OWNER : REQUEST_TYPE.CHANGE_TENANT,
         memberId: member.id,
+        house,
         person,
         note: note.trim(),
       })
@@ -158,13 +207,17 @@ export function ChangeMemberDialog({
       <DialogContent className="sm:max-w-md">
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>Change {roleWord(member)} of {houseOf(member)}</DialogTitle>
+            <DialogTitle>Change {roleWord(member)} of {choice.label}</DialogTitle>
             <DialogDescription>
-              The new {roleWord(member)} gets an email with their own password and{" "}
-              {self ? "your" : `${member?.fullName}'s`} account is deactivated
-              {needsApproval ? ", once the request is approved" : ""}.
+              The new {roleWord(member)} gets the house (and an email with their own password if they&apos;re new here),
+              and {self ? "you are" : `${member?.fullName} is`} removed from it
+              {needsApproval ? " once the request is approved" : ""}.
+              {(member?.houses.length ?? 0) > 1
+                ? ` ${self ? "Your" : "Their"} other houses stay as they are.`
+                : ` ${self ? "Your" : "Their"} account is deactivated.`}
             </DialogDescription>
           </DialogHeader>
+          {choice.picker}
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField id="change-firstName" label="First name" autoComplete="off" error={errors.firstName?.message} {...register("firstName")} />
             <FormField id="change-lastName" label="Last name" autoComplete="off" error={errors.lastName?.message} {...register("lastName")} />

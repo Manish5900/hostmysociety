@@ -1,7 +1,8 @@
 import { apiGet, apiPatch, apiPost, type Paginated } from "@/lib/api-client"
 import type { Occupancy, RequestLogAction, RequestStatus, RequestType } from "@/lib/constants/requests"
 import type { UserRole } from "@/lib/constants/roles"
-import type { HouseDetailsValues, RaiseRequestValues, ReviewRequestValues } from "@/lib/validations/request"
+import type { MemberHouse } from "@/lib/houses"
+import type { HouseDetailsInput, RaiseRequestValues, ReviewRequestValues } from "@/lib/validations/request"
 
 export type RequestItem = {
   id: string
@@ -9,11 +10,18 @@ export type RequestItem = {
   status: RequestStatus
   block: string | null
   houseNumber: string | null
+  /** Every house in the request (the first is `block`/`houseNumber`); one entry for single-house requests. */
+  houses: { block: string | null; houseNumber: string }[]
+  /** House change: the member's house being replaced (null on older requests). */
+  fromBlock: string | null
+  fromHouseNumber: string | null
   role: UserRole | null
   person: { firstName: string; lastName: string; email: string } | null
   occupancy: Occupancy | null
   previousOccupancy: Occupancy | null
   note: string | null
+  /** Raised by the new resident through the society's join link / QR code. */
+  selfRegistered: boolean
   rejectionReason: string | null
   createdAt: string
   reviewedAt: string | null
@@ -39,8 +47,7 @@ export type RequestRow = RequestItem & {
     fullName: string
     email: string
     role: UserRole
-    block: string | null
-    houseNumber: string | null
+    houses: MemberHouse[]
   } | null
   requestedBy: { id: string; fullName: string; role: UserRole } | null
   society: { id: string; name: string } | null
@@ -48,11 +55,21 @@ export type RequestRow = RequestItem & {
   canReview: boolean
 }
 
-export type MyHouse = {
-  verified: { block: string | null; houseNumber: string } | null
-  request: RequestItem | null
-  occupancy: Occupancy | null
+/** One of the signed-in user's verified houses; owners: with occupancy and its latest open/rejected request. */
+export type MyHouseItem = MemberHouse & {
   occupancyRequest: RequestItem | null
+  /** Latest open or rejected Change owner request for this house; while pending the house can't be changed. */
+  changeOwnerRequest: RequestItem | null
+}
+
+export type SoldHouse = { block: string | null; houseNumber: string; soldAt: string; soldTo: string | null }
+
+export type MyHouses = {
+  houses: MyHouseItem[]
+  /** Open house add/change requests, and rejected ones until a newer request is sent for the same house. */
+  requests: RequestItem[]
+  /** Owners: houses handed to a new owner (read-only, shown as "Sold out"), newest first. */
+  soldHouses: SoldHouse[]
   /** The society's named blocks; empty when it has none. */
   blocks: string[]
 }
@@ -67,9 +84,9 @@ export type RequestListParams = {
   limit?: number
 }
 
-export const getMyHouse = () => apiGet<{ data: MyHouse }>("/api/me/house")
+export const getMyHouses = () => apiGet<{ data: MyHouses }>("/api/me/house")
 
-export const requestHouse = (values: HouseDetailsValues) =>
+export const requestHouse = (values: HouseDetailsInput) =>
   apiPost<{ message: string; data: RequestItem }>("/api/me/house", values)
 
 export const getRequests = ({

@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { CheckIcon, HistoryIcon, InboxIcon, Loader2Icon, XIcon } from "lucide-react"
+import { CheckIcon, HistoryIcon, InboxIcon, Loader2Icon, MailIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { describeRequest } from "@/components/dashboard/requests/describe-request"
 import { RequestHistoryDialog } from "@/components/dashboard/requests/request-history-dialog"
@@ -40,6 +40,7 @@ import {
   actorLabel,
   REQUEST_STATUS,
   REQUEST_STATUS_LABELS,
+  REQUEST_TYPE,
   REQUEST_TYPE_LABELS,
   type RequestStatus,
   type RequestType,
@@ -135,7 +136,18 @@ export function RequestsTable({ societies, isReviewer, requestTypes }: RequestsT
       cell: (request) => (
         <div className="min-w-48 space-y-0.5">
           <div className="font-medium">{describeRequest(request).summary}</div>
-          {request.note && <div className="text-xs text-muted-foreground">“{request.note}”</div>}
+          {/* Changes and adds name a new person: show their email so the reviewer knows who gets the house. */}
+          {request.person && (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <MailIcon className="size-3 shrink-0" />
+              <span className="break-all">
+                {(request.type === REQUEST_TYPE.CHANGE_OWNER || request.type === REQUEST_TYPE.CHANGE_TENANT) && "New: "}
+                {request.type === REQUEST_TYPE.OCCUPANCY_CHANGE && "Tenant: "}
+                {request.person.email}
+              </span>
+            </div>
+          )}
+          {request.note &&<div className="text-xs text-muted-foreground">“{request.note}”</div>}
         </div>
       ),
     },
@@ -144,7 +156,12 @@ export function RequestsTable({ societies, isReviewer, requestTypes }: RequestsT
       header: "Requested by",
       sortable: true,
       cell: (request) =>
-        // Any super admin (account or API key) shows as just "Super Admin".
+        request.selfRegistered ? (
+          <>
+            <div>{request.person ? `${request.person.firstName} ${request.person.lastName}` : "Resident"}</div>
+            <div className="text-xs text-muted-foreground">Self-registered (join link)</div>
+          </>
+        ) : // Any super admin (account or API key) shows as just "Super Admin".
         request.requestedBy && request.requestedBy.role !== UserRole.SuperAdmin ? (
           <>
             <div>{request.requestedBy.fullName}</div>

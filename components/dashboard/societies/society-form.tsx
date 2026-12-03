@@ -45,13 +45,16 @@ type SocietyFormProps =
       societyId: string
       initialValues: SocietyFormInput
       cancelHref: string
-      /** Shown read-only; admins can't be changed from this form. */
-      admins: { id: string; firstName: string; lastName: string; email: string }[]
+      /** Society admins: name, type, city, state and pincode are shown but only the super admin can change them. */
+      restricted?: boolean
+      /** Where to go after saving (default: the society's page). */
+      afterSaveHref?: string
     }
 
 /** Shared form for onboarding a new society (with admins) and editing an existing one. Status is changed from the actions menu. */
 export function SocietyForm(props: SocietyFormProps) {
   const isEdit = props.mode === "edit"
+  const restricted = isEdit && !!props.restricted
   // Edit returns to wherever the user came from (list or view page); create always returns to the list.
   const cancelHref = isEdit ? props.cancelHref : "/societies"
   const router = useRouter()
@@ -79,6 +82,12 @@ export function SocietyForm(props: SocietyFormProps) {
   const societyType = useWatch({ control, name: "type" }) ?? SocietyType.Apartment
   const totalHouses = (watchedBlocks ?? []).reduce((total, block) => total + blockHouses(societyType, block), 0)
 
+  const stateValue = useWatch({ control, name: "address.state" })
+  // Fields only the super admin may change, shown read-only to society admins.
+  const lockedProps = restricted
+    ? { readOnly: true, "aria-readonly": true, tabIndex: -1, className: "cursor-not-allowed bg-muted text-muted-foreground" }
+    : {}
+
   const blocksError = errors.blocks?.message ?? errors.blocks?.root?.message
   const adminsError = errors.admins?.message ?? errors.admins?.root?.message
 
@@ -87,7 +96,7 @@ export function SocietyForm(props: SocietyFormProps) {
       if (isEdit) {
         await updateSociety(values)
         toast.success(`${values.name} updated`)
-        router.push(`/societies/${props.societyId}`)
+        router.push(props.afterSaveHref ?? `/societies/${props.societyId}`)
         router.refresh()
       } else {
         const { message, emailSent } = await createSociety(values)
@@ -113,7 +122,10 @@ export function SocietyForm(props: SocietyFormProps) {
       <Card>
         <CardHeader>
           <CardTitle>Society details</CardTitle>
-          <CardDescription>Basic information and address of the society.</CardDescription>
+          <CardDescription>
+            Basic information and address of the society.
+            {restricted && " Name, type, city, state and pincode can only be changed by the super admin."}
+          </CardDescription>
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
           <Controller
@@ -126,6 +138,7 @@ export function SocietyForm(props: SocietyFormProps) {
                   name={field.name}
                   value={field.value ?? ""}
                   onValueChange={field.onChange}
+                  disabled={restricted}
                   className="grid gap-3 sm:grid-cols-2"
                   aria-invalid={!!errors.type}
                 >
@@ -160,7 +173,15 @@ export function SocietyForm(props: SocietyFormProps) {
               </FieldSet>
             )}
           />
-          <FormField id="name" label="Society name" placeholder="Green Valley Residency" error={errors.name?.message} {...register("name")} />
+          {/* Locked fields are read-only (not disabled) so their values are still sent; the server keeps them anyway. */}
+          <FormField
+            id="name"
+            label="Society name"
+            placeholder="Green Valley Residency"
+            error={errors.name?.message}
+            {...lockedProps}
+            {...register("name")}
+          />
           <FormField
             id="regNumber"
             label="Registration number (optional)"
@@ -170,7 +191,18 @@ export function SocietyForm(props: SocietyFormProps) {
           />
           <FormField id="address-line1" label="Address line 1" error={errors.address?.line1?.message} {...register("address.line1")} />
           <FormField id="address-line2" label="Address line 2 (optional)" error={errors.address?.line2?.message} {...register("address.line2")} />
-          <FormField id="address-city" label="City" error={errors.address?.city?.message} {...register("address.city")} />
+          <FormField id="address-city" label="City" error={errors.address?.city?.message} {...lockedProps} {...register("address.city")} />
+          {restricted ? (
+            <>
+              <FormField
+                id="address-state"
+                label="State"
+                value={INDIAN_STATES.find((state) => state.value === stateValue)?.label ?? stateValue ?? ""}
+                {...lockedProps}
+              />
+              <input type="hidden" {...register("address.state")} />
+            </>
+          ) : (
           <Field data-invalid={!!errors.address?.state}>
             <FieldLabel htmlFor="address-state">State</FieldLabel>
             <NativeSelect
@@ -190,12 +222,14 @@ export function SocietyForm(props: SocietyFormProps) {
             </NativeSelect>
             {errors.address?.state && <FieldError>{errors.address.state.message}</FieldError>}
           </Field>
+          )}
           <FormField
             id="address-pincode"
             label="Pincode"
             inputMode="numeric"
             maxLength={6}
             error={errors.address?.pincode?.message}
+            {...lockedProps}
             {...register("address.pincode")}
           />
         </CardContent>
@@ -257,28 +291,6 @@ export function SocietyForm(props: SocietyFormProps) {
           {blocksError && <FieldError>{blocksError}</FieldError>}
         </CardContent>
       </Card>
-
-      {isEdit && (
-        <Card>
-          <CardHeader>
-            <CardTitle>Admins</CardTitle>
-            <CardDescription>Admin details can&apos;t be changed here.</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {props.admins.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No admins yet.</p>
-            ) : (
-              props.admins.map((admin) => (
-                <div key={admin.id} className="grid items-start gap-4 rounded-lg border p-3 sm:grid-cols-[1fr_1fr_1.5fr]">
-                  <FormField id={`admin-${admin.id}-firstName`} label="First name" value={admin.firstName} readOnly disabled />
-                  <FormField id={`admin-${admin.id}-lastName`} label="Last name" value={admin.lastName} readOnly disabled />
-                  <FormField id={`admin-${admin.id}-email`} label="Email" type="email" value={admin.email} readOnly disabled />
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
-      )}
 
       {!isEdit && (
         <Card>

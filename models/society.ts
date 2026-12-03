@@ -44,6 +44,16 @@ const societySchema = new mongoose.Schema(
       email: { type: String, trim: true, lowercase: true },
       phone: { type: String, trim: true },
     },
+    // Public self-registration link / QR (/join/<code>): residents fill in their details and
+    // an Add owner / Add tenant request is created for the admin or committee to approve.
+    joinLink: {
+      type: {
+        code: { type: String, trim: true },
+        enabled: { type: Boolean, default: false },
+      },
+      default: undefined,
+      _id: false,
+    },
     // Most active admins the society may have; set per society in the database.
     adminAllowed: { type: Number, default: DEFAULT_NO_OF_ADMIN_ALLOWED, min: 1 },
     status: {
@@ -57,7 +67,9 @@ const societySchema = new mongoose.Schema(
   { timestamps: true, toJSON: apiJsonOptions }
 )
 
-export type SocietyDoc = InferSchemaType<typeof societySchema>
+societySchema.index({ "joinLink.code": 1 }, { unique: true, sparse: true })
+
+export type SocietyDoc =InferSchemaType<typeof societySchema>
 
 // In dev, drop the cached model so schema edits apply on hot reload.
 if (process.env.NODE_ENV !== "production") delete mongoose.models.Society

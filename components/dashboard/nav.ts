@@ -1,13 +1,14 @@
-import { Building2Icon, InboxIcon, LayoutDashboardIcon, LifeBuoyIcon, SettingsIcon, UsersIcon, type LucideIcon } from "lucide-react"
-import { DASHBOARD_ROLES, MEMBER_MANAGER_ROLES, UserRole } from "@/lib/constants/roles"
+import { Building2Icon, HouseIcon, InboxIcon, LayoutDashboardIcon, LifeBuoyIcon, SettingsIcon, UsersIcon, type LucideIcon } from "lucide-react"
+import { DASHBOARD_ROLES, RESIDENT_ROLES, STAFF_ROLES, UserRole } from "@/lib/constants/roles"
 
 export type NavItem = { title: string; href: string; icon: LucideIcon; roles: readonly UserRole[] }
 
 /** Sidebar items; each is shown only to the listed roles. Pages enforce the same roles server side. */
 export const DASHBOARD_NAV: NavItem[] = [
-  { title: "Dashboard", href: "/dashboard", icon: LayoutDashboardIcon, roles: DASHBOARD_ROLES },
+  { title: "Dashboard", href: "/dashboard", icon: LayoutDashboardIcon, roles: STAFF_ROLES },
+  { title: "Home", href: "/home", icon: HouseIcon, roles: RESIDENT_ROLES },
   { title: "Societies", href: "/societies", icon: Building2Icon, roles: [UserRole.SuperAdmin] },
-  { title: "Members", href: "/members", icon: UsersIcon, roles: MEMBER_MANAGER_ROLES },
+  { title: "Members", href: "/members", icon: UsersIcon, roles: STAFF_ROLES },
   { title: "Requests", href: "/requests", icon: InboxIcon, roles: DASHBOARD_ROLES },
   { title: "Settings", href: "/settings", icon: SettingsIcon, roles: DASHBOARD_ROLES },
 ]
@@ -16,6 +17,9 @@ export const DASHBOARD_NAV: NavItem[] = [
 const EXTRA_PAGES: NavItem[] = [
   { title: "Help", href: "/help", icon: LifeBuoyIcon, roles: DASHBOARD_ROLES },
   { title: "Onboard society", href: "/societies/add", icon: Building2Icon, roles: [UserRole.SuperAdmin] },
+  // Admins open these from the Dashboard ("Society details"), not the sidebar.
+  { title: "Society details", href: "/society", icon: Building2Icon, roles: [UserRole.Admin] },
+  { title: "Edit society", href: "/society/edit", icon: Building2Icon, roles: [UserRole.Admin] },
 ]
 
 export const getNavForRole = (role: UserRole) => DASHBOARD_NAV.filter((item) => item.roles.includes(role))

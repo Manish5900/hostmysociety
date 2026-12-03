@@ -10,7 +10,7 @@ import { FormField } from "@/components/auth/form-field"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { useSignIn } from "@/hooks/api/useAuth"
 import { ApiClientError } from "@/lib/api-client"
-import { hasDashboardAccess } from "@/lib/constants/roles"
+import { hasDashboardAccess, homePath } from "@/lib/constants/roles"
 import { signInSchema, type SignInValues } from "@/lib/validations/auth"
 
 export function SignInForm() {
@@ -30,7 +30,7 @@ export function SignInForm() {
     try {
       const user = await signIn(values)
       toast.success("Signed in")
-      router.push(hasDashboardAccess(user.role) ? "/dashboard" : "/")
+      router.push(hasDashboardAccess(user.role) ? homePath(user.role) : "/")
       router.refresh()
     } catch (error) {
       toast.error(error instanceof ApiClientError ? error.message : "Something went wrong")

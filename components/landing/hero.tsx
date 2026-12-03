@@ -29,7 +29,7 @@ export function Hero() {
         </Badge>
         <h1 className="mx-auto mt-6 max-w-3xl text-balance text-4xl font-semibold tracking-tight sm:text-6xl">
           Run your society with{" "}
-          <span className="bg-gradient-to-r from-primary to-fuchsia-500 bg-clip-text text-transparent">
+          <span className="bg-gradient-to-r from-primary to-highlight bg-clip-text text-transparent">
             zero chaos
           </span>
         </h1>

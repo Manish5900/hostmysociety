@@ -4,29 +4,29 @@ import { useFetch } from "@/hooks/query/useFetch"
 import { useMutation, type InvalidateKey } from "@/hooks/query/useMutation"
 import { MEMBER_QUERY, REQUEST_QUERY } from "@/lib/constants/query-keys"
 import {
-  getMyHouse,
+  getMyHouses,
   getRequests,
   raiseRequest,
   requestHouse,
   reviewRequest,
   type RequestListParams,
 } from "@/lib/services/request.service"
-import type { HouseDetailsValues, RaiseRequestValues, ReviewRequestValues } from "@/lib/validations/request"
+import type { HouseDetailsInput, RaiseRequestValues, ReviewRequestValues } from "@/lib/validations/request"
 
 const allRequestLists: InvalidateKey = (key) => Array.isArray(key) && key[0] === REQUEST_QUERY.LIST
 const allMemberLists: InvalidateKey = (key) => Array.isArray(key) && key[0] === MEMBER_QUERY.LIST
 const myHouse = [REQUEST_QUERY.MY_HOUSE]
 
-/** The signed-in user's verified house, latest request and (owners) occupancy. */
-export function useMyHouse() {
-  const { data, error, isLoading, mutate } = useFetch([REQUEST_QUERY.MY_HOUSE] as const, () => getMyHouse())
-  return { house: data?.data, error, isLoading, mutate }
+/** The signed-in user's verified houses (owners: with occupancy) and open/rejected house requests. */
+export function useMyHouses() {
+  const { data, error, isLoading, mutate } = useFetch([REQUEST_QUERY.MY_HOUSE] as const, () => getMyHouses())
+  return { myHouses: data?.data, error, isLoading, mutate }
 }
 
 export function useRequestHouse() {
   const { trigger, isMutating } = useMutation(
     REQUEST_QUERY.REQUEST_HOUSE,
-    (_key: string, { arg }: { arg: HouseDetailsValues }) => requestHouse(arg),
+    (_key: string, { arg }: { arg: HouseDetailsInput }) => requestHouse(arg),
     { invalidateKeys: [myHouse, allRequestLists] }
   )
   return { requestHouse: trigger, isRequesting: isMutating }

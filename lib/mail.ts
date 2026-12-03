@@ -144,12 +144,15 @@ export function sendMemberInviteEmail(
   firstName: string,
   societyName: string,
   roleLabel: string,
-  tempPassword: string
+  tempPassword: string,
+  /** Their houses, e.g. ["A-101", "B-204"]; all listed in this one email. */
+  houses: string[] = []
 ) {
+  const houseList = houses.length ? ` of ${houses.join(", ")}` : ""
   const content: CredentialsEmail = {
     greeting: `Hi ${firstName},`,
     intro: [
-      `You have been invited to ${societyName} on SocietyHub as ${roleLabel}.`,
+      `You have been invited to ${societyName} on SocietyHub as ${roleLabel}${houseList}.`,
       "Use the details below to sign in, then change your password from Settings.",
     ],
     email: to,

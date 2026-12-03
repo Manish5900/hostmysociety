@@ -1,6 +1,6 @@
 import { ApiError, json, parseBody, route } from "@/lib/api"
 import { getCurrentUser } from "@/lib/auth/session"
-import { getMyHouse, submitHouseRequest } from "@/lib/requests"
+import { getMyHouses, submitHouseRequest } from "@/lib/requests"
 import { houseDetailsSchema } from "@/lib/validations/request"
 
 async function requireUser() {
@@ -9,12 +9,13 @@ async function requireUser() {
   return user
 }
 
-/** The signed-in user's verified house, latest open/rejected request, occupancy (owners) and the society's blocks. */
-export const GET = route(async () => json({ data: await getMyHouse(await requireUser()) }))
+/** The signed-in user's verified houses (owners: with occupancy), open/rejected house requests and the society's blocks. */
+export const GET = route(async () => json({ data: await getMyHouses(await requireUser()) }))
 
 /**
- * Asks for the signed-in user's block and house number to be set (`{ block, houseNumber }`):
- * a House add or House change request. Updates the open one if there is one. Applied once approved.
+ * Asks for a house to be added to the signed-in user (`{ block, houseNumber }`: House add), or for one of
+ * their verified houses to be changed (`{ block, houseNumber, from: { block, houseNumber } }`: House change).
+ * Applied once approved.
  */
 export const POST = route(async (request) => {
   const user = await requireUser()
@@ -22,6 +23,6 @@ export const POST = route(async (request) => {
   const { item: data, applied } = await submitHouseRequest(user, values)
   const message = applied
     ? "House details updated."
-    : "Request sent. Your house shows as verified once it's approved."
+    : "Request sent. The house shows as verified once it's approved."
   return json({ message, applied, data }, { status: applied ? 200 : 201 })
 })

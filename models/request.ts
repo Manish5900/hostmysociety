@@ -18,8 +18,10 @@ const requestSchema = new mongoose.Schema(
       index: true,
     },
     society: { type: mongoose.Schema.Types.ObjectId, ref: "Society", required: true, index: true },
-    /** Who raised it (unset when the super admin key was used). */
+    /** Who raised it (unset when the super admin key was used, or for self-registrations). */
     requestedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", index: true },
+    /** Raised by the new resident themselves through the society's join link / QR code. */
+    selfRegistered: { type: Boolean },
     /**
      * Whom it is about: the requester for house requests, the owner/tenant to remove or replace,
      * the owner for occupancy; for adds, the account created on approval.
@@ -28,6 +30,17 @@ const requestSchema = new mongoose.Schema(
     /** The house: requested (house add/change), of the new member (adds) or of the person removed/replaced. */
     block: { type: String, trim: true },
     houseNumber: { type: String, trim: true },
+    /**
+     * Adds and house adds with several houses: every house in the request (`block`/`houseNumber` hold the
+     * first). Empty on single-house requests.
+     */
+    houses: {
+      type: [{ block: { type: String, trim: true }, houseNumber: { type: String, trim: true, required: true }, _id: false }],
+      default: undefined,
+    },
+    /** House change: which of the member's houses is replaced. */
+    fromBlock: { type: String, trim: true },
+    fromHouseNumber: { type: String, trim: true },
     /** Adds: role of the new member. */
     role: { type: String, enum: Object.values(UserRole) },
     /** Adds and changes: the new person, invited on approval. */

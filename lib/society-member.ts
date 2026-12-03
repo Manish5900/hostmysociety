@@ -3,13 +3,14 @@ import { ApiError } from "@/lib/api"
 import { actorRole, type Actor } from "@/lib/auth/actor"
 import { hashPassword } from "@/lib/auth/password"
 import { accountStatus } from "@/lib/constants/config"
-import { getInvitableRoles, MEMBER_ROLES, USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
+import { canHaveHouses, getInvitableRoles, MEMBER_ROLES, USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
 import { connectDB } from "@/lib/db"
 import { assertSocietyActive, sendMemberInvite, type SocietyRef } from "@/lib/member-account"
 import { createAddRequest } from "@/lib/requests"
 import { isObjectId } from "@/lib/society"
 import { generateTempPassword, resendAdminInvitation } from "@/lib/society-admin"
 import type { InviteMemberValues, ListMembersQuery } from "@/lib/validations/member"
+import { anyHouseFilter, findHouse } from "@/lib/houses"
 import { User, toPublicUser, type UserDoc, type UserDocument } from "@/models/user"
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -21,14 +22,14 @@ export function assertCanManageMembers(actor: Actor) {
 
 /**
  * Members the caller may see in the society.
- * Owners only see the tenants of their own house (or ones they invited); everyone else sees all members.
+ * Owners only see the tenants of their own houses (or ones they invited); everyone else sees all members.
  */
 function visibleMembersFilter(actor: Actor, societyId: string): QueryFilter<UserDoc> {
   const base = { society: societyId, role: { $in: MEMBER_ROLES } }
   if (actorRole(actor) !== UserRole.Owner || actor.kind !== "user") return base
   const owner = actor.user
-  const sameHouse = owner.block && owner.houseNumber ? [{ block: owner.block, houseNumber: owner.houseNumber }] : []
-  return { ...base, role: UserRole.Tenant, $or: [{ invitedBy: owner._id }, ...sameHouse] }
+  const ownHouses = owner.houses.length ? [anyHouseFilter(owner.houses.map((house) => ({ block: house.block, houseNumber: house.houseNumber })))] : []
+  return { ...base, role: UserRole.Tenant, $or: [{ invitedBy: owner._id }, ...ownHouses] }
 }
 
 export function toMember(user: UserDocument) {
@@ -48,7 +49,7 @@ export async function listMembers(actor: Actor, societyId: string, { q, role, pa
   if (q) {
     const pattern = new RegExp(escapeRegex(q), "i")
     filter.$and!.push({
-      $or: ["firstName", "lastName", "email", "block", "houseNumber"].map((field) => ({ [field]: pattern })),
+      $or: ["firstName", "lastName", "email", "houses.block", "houses.houseNumber"].map((field) => ({ [field]: pattern })),
     })
   }
 
@@ -67,7 +68,7 @@ export async function listMembers(actor: Actor, societyId: string, { q, role, pa
  * Adds a member. The caller may only invite the roles allowed for their own role.
  * Super admin and admin invites create the account and email it straight away (logged as an approved request);
  * committee member and owner invites become an "Add …" request that creates the account once approved.
- * An owner's tenant always gets the owner's block and house number.
+ * An owner's tenant always gets one of the owner's houses (their only one when they leave it out).
  */
 export async function inviteMember(actor: Actor, society: SocietyRef, values: InviteMemberValues) {
   const role = actorRole(actor)
@@ -76,20 +77,32 @@ export async function inviteMember(actor: Actor, society: SocietyRef, values: In
   }
   assertSocietyActive(society)
 
-  let { block, houseNumber } = values
+  let { block, houseNumber, moreHouses } = values
   if (role === UserRole.Owner && actor.kind === "user") {
-    if (!actor.user.block || !actor.user.houseNumber) {
-      throw new ApiError(409, "Your house needs to be verified before you can add a tenant.")
+    const houses = actor.user.houses
+    if (!houses.length) throw new ApiError(409, "Your house needs to be verified before you can add a tenant.")
+    const house = houseNumber ? findHouse(houses, { block, houseNumber }) : houses.length === 1 ? houses[0] : undefined
+    if (!house) {
+      throw new ApiError(400, "Validation failed", { houseNumber: [houseNumber ? "Not one of your houses" : "Select a house"] })
     }
-    block = actor.user.block
-    houseNumber = actor.user.houseNumber
+    block = house.block ?? ""
+    houseNumber = house.houseNumber
+    // Every extra house must be the owner's too.
+    moreHouses = moreHouses.map((extra, index) => {
+      const own = findHouse(houses, extra)
+      if (!own) throw new ApiError(400, "Validation failed", { [`moreHouses.${index}.houseNumber`]: ["Not one of your houses"] })
+      return { block: own.block ?? "", houseNumber: own.houseNumber }
+    })
   }
-  // Admins have no house.
-  if (values.role === UserRole.Admin) block = houseNumber = ""
+  // Security and others have no house; owners, tenants, committee members and admins may have several.
+  if (!canHaveHouses(values.role)) {
+    moreHouses = []
+    block = houseNumber = ""
+  }
 
   // Every add is an "Add …" request: applied straight away for super admin / admin (and logged),
   // waiting for approval for committee members and owners.
-  const { request, member, emailSent } = await createAddRequest(actor, society, { ...values, block, houseNumber })
+  const { request, member, emailSent } = await createAddRequest(actor, society, { ...values, block, houseNumber, moreHouses })
   return { member: member ?? null, emailSent, request: member ? null : request }
 }
 

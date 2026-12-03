@@ -13,6 +13,10 @@ export const MEMBER_QUERY = {
   LIST: "members/list",
   INVITE: "members/invite",
   RESEND_INVITATION: "members/resend-invitation",
+  JOIN_LINK: "members/join-link",
+  UPDATE_JOIN_LINK: "members/update-join-link",
+  REGENERATE_JOIN_LINK: "members/regenerate-join-link",
+  JOIN: "members/join",
 } as const
 
 export const REQUEST_QUERY = {

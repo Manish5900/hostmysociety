@@ -1,5 +1,7 @@
-import { BellIcon, HomeIcon, IndianRupeeIcon, MessageSquareWarningIcon, type LucideIcon } from "lucide-react"
+import Link from "next/link"
+import { BellIcon, Building2Icon, HomeIcon, IndianRupeeIcon, MessageSquareWarningIcon, type LucideIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { buttonVariants } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 
@@ -30,12 +32,21 @@ const STATUS_VARIANT: Record<string, "secondary" | "outline" | "destructive"> = 
   Resolved: "secondary",
 }
 
-export function SocietyOverview() {
+/** `canManageSociety`: admins get a button to view and edit their society's details and structure. */
+export function SocietyOverview({ canManageSociety = false }: { canManageSociety?: boolean }) {
   return (
     <>
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Overview</h2>
-        <p className="text-sm text-muted-foreground">What&apos;s happening in your society.</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight">Overview</h2>
+          <p className="text-sm text-muted-foreground">What&apos;s happening in your society.</p>
+        </div>
+        {canManageSociety && (
+          <Link href="/society" className={buttonVariants({ variant: "outline" })}>
+            <Building2Icon />
+            Society details
+          </Link>
+        )}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">

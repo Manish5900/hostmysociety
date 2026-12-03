@@ -1,9 +1,10 @@
 "use client"
 
 import { useEffect, useState } from "react"
-import { HomeIcon, Loader2Icon, MailIcon, RepeatIcon, SearchIcon, UserMinusIcon, UserPlusIcon, UsersIcon, XIcon } from "lucide-react"
+import { EllipsisVerticalIcon, HomeIcon, Loader2Icon, MailIcon, QrCodeIcon, RepeatIcon, SearchIcon, UserPlusIcon, UserXIcon, UsersIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { InviteMemberDialog, type OwnerHouse } from "@/components/dashboard/members/invite-member-dialog"
+import { JoinLinkDialog } from "@/components/dashboard/members/join-link-dialog"
 import { ChangeMemberDialog, RemoveMemberDialog } from "@/components/dashboard/members/member-change-dialogs"
 import { AdminStatusBadge } from "@/components/dashboard/societies/society-status-badge"
 import { DataTable, type DataTableColumn } from "@/components/shared/data-table"
@@ -22,6 +23,13 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Card, CardContent } from "@/components/ui/card"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupInput } from "@/components/ui/input-group"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -31,14 +39,16 @@ import { ADMIN_STATUS, SOCIETY_STATUS, type SocietyStatus } from "@/lib/constant
 import { formatHouse, OCCUPANCY_LABELS } from "@/lib/constants/requests"
 import { MEMBER_ROLES, USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
 import type { MemberListItem } from "@/lib/services/member.service"
+import { findHouse, houseKey } from "@/lib/houses"
 import { cn } from "@/lib/utils"
 
 const PAGE_SIZE = 10
 
-// Same soft tinted icon buttons as the society admins card.
+// Soft tinted icon buttons. In dark mode the icon uses a lighter brand shade so it stands out on the tint.
 const actionButton = cn(
   buttonVariants({ variant: "ghost", size: "icon" }),
-  "size-8 cursor-pointer rounded-md bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary disabled:cursor-not-allowed",
+  "size-8 cursor-pointer rounded-md bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40",
+  "aria-expanded:bg-primary/20 dark:bg-primary/20 dark:text-brand-900 dark:hover:bg-primary/30 dark:hover:text-brand-950 dark:aria-expanded:bg-primary/30",
   "[&_svg:not([class*='size-'])]:size-4"
 )
 
@@ -56,19 +66,25 @@ type MembersTableProps = {
   societies: MembersSociety[]
   /** Roles the signed-in user may invite. */
   invitableRoles: readonly UserRole[]
-  /** Set for owners: they only see and invite tenants of this house. */
-  ownerHouse?: OwnerHouse
+  /** Set for owners: they only see and invite tenants of these houses. */
+  ownerHouses?: OwnerHouse[]
   /** Roles whose members can be removed or changed from here (owner/tenant). */
   changeableRoles: readonly UserRole[]
   /** Committee members and owners: invites, removals and changes go to Requests for approval. */
   needsApproval: boolean
+  /** Super admin, admin and committee: can share a self-registration link / QR code. */
+  canShareJoinLink?: boolean
 }
 
 /** Members of a society with search, role filter, invite and resend invitation. */
-export function MembersTable({ societies, invitableRoles, ownerHouse, changeableRoles, needsApproval }: MembersTableProps) {
+export function MembersTable({ societies, invitableRoles, ownerHouses, changeableRoles, needsApproval, canShareJoinLink = false }: MembersTableProps) {
   const [removing, setRemoving] = useState<MemberListItem>()
   const [changing, setChanging] = useState<MemberListItem>()
   const [occupancyOf, setOccupancyOf] = useState<MemberListItem>()
+  const ownerHouse = ownerHouses?.length ? ownerHouses : undefined
+  // Owners act only on the houses that are theirs (a tenant may also rent elsewhere).
+  const scoped = (member?: MemberListItem) =>
+    member && ownerHouse ? { ...member, houses: member.houses.filter((house) => findHouse(ownerHouse, house)) } : member
   // Bumped on every open so the change form starts blank.
   const [changeKey, setChangeKey] = useState(0)
   const [societyId, setSocietyId] = useState(societies[0]?.id ?? "")
@@ -80,6 +96,7 @@ export function MembersTable({ societies, invitableRoles, ownerHouse, changeable
   // Bumped on every open so the invite form remounts blank.
   const [inviteKey, setInviteKey] = useState(0)
   const [resending, setResending] = useState<MemberListItem>()
+  const [joinLinkOpen, setJoinLinkOpen] = useState(false)
 
   const society = societies.find((item) => item.id === societyId)
   // Members can only be invited to active (or invited) societies.
@@ -137,10 +154,15 @@ export function MembersTable({ societies, invitableRoles, ownerHouse, changeable
       className: "tabular-nums",
       cell: (member) => (
         <>
-          <div>{formatHouse(member.block, member.houseNumber) || "—"}</div>
-          {member.role === UserRole.Owner && member.occupancy && (
-            <div className="text-xs text-muted-foreground">{OCCUPANCY_LABELS[member.occupancy]}</div>
-          )}
+          {member.houses.length === 0 && <div>—</div>}
+          {member.houses.map((house) => (
+            <div key={houseKey(house)} className="whitespace-nowrap">
+              {formatHouse(house.block, house.houseNumber)}
+              {member.role === UserRole.Owner && house.occupancy && (
+                <span className="text-xs text-muted-foreground"> · {OCCUPANCY_LABELS[house.occupancy]}</span>
+              )}
+            </div>
+          ))}
         </>
       ),
     },
@@ -160,83 +182,103 @@ export function MembersTable({ societies, invitableRoles, ownerHouse, changeable
           invitableRoles.includes(member.role) &&
           (member.status === ADMIN_STATUS.PENDING || member.status === ADMIN_STATUS.EMAIL_FAILED)
         const canChange = canResendHere && changeableRoles.includes(member.role) && member.status !== ADMIN_STATUS.INACTIVE
+        const canOccupancy = canChange && member.role === UserRole.Owner && member.houses.length > 0
+        const roleWord = USER_ROLE_LABELS[member.role].toLowerCase()
+        const resendBlockedReason = (item: MemberListItem) =>
+          item.status === ADMIN_STATUS.INACTIVE
+            ? "This account is deactivated, so no invitation can be sent."
+            : !invitableRoles.includes(item.role)
+              ? `You can't send invitations to ${USER_ROLE_LABELS[item.role].toLowerCase()}s.`
+              : `${item.fullName} has already signed in and uses their own password. If they forgot it, they can reset it with "Forgot password" on the sign-in page.`
+        const openChange = () => {
+          setChangeKey((key) => key + 1)
+          setChanging(member)
+        }
+        const openOccupancy = () => {
+          setChangeKey((key) => key + 1)
+          setOccupancyOf(member)
+        }
         return (
           <div className="flex justify-center gap-1.5">
-            {canChange && member.role === UserRole.Owner && member.houseNumber && (
+            {/* Main action in view; everything else is in the "More" menu. */}
+            {canChange ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={<button type="button" aria-label={`Change ${member.fullName}`} className={actionButton} onClick={openChange} />}
+                >
+                  <RepeatIcon />
+                </TooltipTrigger>
+                <TooltipContent>Change {roleWord}</TooltipContent>
+              </Tooltip>
+            ) : (
               <Tooltip>
                 <TooltipTrigger
                   render={
                     <button
                       type="button"
-                      aria-label={`Change occupancy of ${member.fullName}'s house`}
+                      aria-label={`Resend invitation to ${member.fullName}`}
                       className={actionButton}
-                      onClick={() => {
-                        setChangeKey((key) => key + 1)
-                        setOccupancyOf(member)
-                      }}
+                      disabled={!canResend}
+                      onClick={() => setResending(member)}
                     />
                   }
                 >
-                  <HomeIcon />
+                  <MailIcon />
                 </TooltipTrigger>
-                <TooltipContent>Change occupancy</TooltipContent>
+                <TooltipContent>
+                  {canResend ? "Resend invitation" : "Only for invited members who haven't signed in yet"}
+                </TooltipContent>
               </Tooltip>
             )}
+
             {canChange && (
-              <>
+              <DropdownMenu>
                 <Tooltip>
                   <TooltipTrigger
                     render={
-                      <button
-                        type="button"
-                        aria-label={`Change ${member.fullName}`}
-                        className={actionButton}
-                        onClick={() => {
-                          setChangeKey((key) => key + 1)
-                          setChanging(member)
-                        }}
+                      <DropdownMenuTrigger
+                        render={<button type="button" aria-label={`More actions for ${member.fullName}`} className={actionButton} />}
                       />
                     }
                   >
-                    <RepeatIcon />
+                    <EllipsisVerticalIcon />
                   </TooltipTrigger>
-                  <TooltipContent>Change {USER_ROLE_LABELS[member.role].toLowerCase()}</TooltipContent>
+                  <TooltipContent>More actions</TooltipContent>
                 </Tooltip>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type="button"
-                        aria-label={`Remove ${member.fullName}`}
-                        className={cn(actionButton, "bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive")}
-                        onClick={() => setRemoving(member)}
-                      />
-                    }
-                  >
-                    <UserMinusIcon />
-                  </TooltipTrigger>
-                  <TooltipContent>Remove {USER_ROLE_LABELS[member.role].toLowerCase()}</TooltipContent>
-                </Tooltip>
-              </>
+                <DropdownMenuContent align="end" className="w-52">
+                  {canOccupancy && (
+                    <DropdownMenuItem className="cursor-pointer" onClick={openOccupancy}>
+                      <HomeIcon />
+                      Change occupancy
+                    </DropdownMenuItem>
+                  )}
+                  {canResend ? (
+                    <DropdownMenuItem className="cursor-pointer" onClick={() => setResending(member)}>
+                      <MailIcon />
+                      Resend invitation
+                    </DropdownMenuItem>
+                  ) : (
+                    // Disabled items ignore the pointer, so the wrapper carries the hover hint.
+                    <Tooltip>
+                      <TooltipTrigger render={<div className="cursor-not-allowed" />}>
+                        <DropdownMenuItem disabled>
+                          <MailIcon />
+                          Resend invitation
+                        </DropdownMenuItem>
+                      </TooltipTrigger>
+                      <TooltipContent side="left" className="max-w-56">
+                        {resendBlockedReason(member)}
+                      </TooltipContent>
+                    </Tooltip>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem variant="destructive" className="cursor-pointer" onClick={() => setRemoving(member)}>
+                    <UserXIcon />
+                    Deactivate account
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             )}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-label={`Resend invitation to ${member.fullName}`}
-                    className={actionButton}
-                    disabled={!canResend}
-                    onClick={() => setResending(member)}
-                  />
-                }
-              >
-                <MailIcon />
-              </TooltipTrigger>
-              <TooltipContent>
-                {canResend ? "Resend invitation" : "Only for invited members who haven't signed in yet"}
-              </TooltipContent>
-            </Tooltip>
           </div>
         )
       },
@@ -312,18 +354,33 @@ export function MembersTable({ societies, invitableRoles, ownerHouse, changeable
               </NativeSelect>
             )}
           </div>
-          <Tooltip>
-            <TooltipTrigger render={<span className="inline-flex" />}>
-              <Button className="cursor-pointer" disabled={!canInvite} onClick={() => {
-                  setInviteKey((key) => key + 1)
-                  setInviteOpen(true)
-                }}>
-                <UserPlusIcon />
-                {ownerHouse ? "Invite tenant" : "Invite member"}
-              </Button>
-            </TooltipTrigger>
-            {!canInvite && <TooltipContent>{societies.length > 1 ? "No active society" : "This society is inactive"}</TooltipContent>}
-          </Tooltip>
+          <div className="flex flex-wrap gap-2">
+            {canShareJoinLink && (
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button variant="outline" className="cursor-pointer" disabled={!canResendHere} onClick={() => setJoinLinkOpen(true)}>
+                    <QrCodeIcon />
+                    Join link / QR
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {canResendHere ? "Let owners and tenants register themselves" : "This society is inactive"}
+                </TooltipContent>
+              </Tooltip>
+            )}
+            <Tooltip>
+              <TooltipTrigger render={<span className="inline-flex" />}>
+                <Button className="cursor-pointer" disabled={!canInvite} onClick={() => {
+                    setInviteKey((key) => key + 1)
+                    setInviteOpen(true)
+                  }}>
+                  <UserPlusIcon />
+                  {ownerHouse ? "Invite tenant" : "Invite member"}
+                </Button>
+              </TooltipTrigger>
+              {!canInvite && <TooltipContent>{societies.length > 1 ? "No active society" : "This society is inactive"}</TooltipContent>}
+            </Tooltip>
+          </div>
         </div>
 
         <DataTable
@@ -360,27 +417,27 @@ export function MembersTable({ societies, invitableRoles, ownerHouse, changeable
         societies={invitableSocieties}
         defaultSocietyId={societyId}
         roles={invitableRoles}
-        ownerHouse={ownerHouse}
+        ownerHouses={ownerHouse}
         needsApproval={needsApproval}
         open={inviteOpen}
         onOpenChange={setInviteOpen}
       />
 
+      {canShareJoinLink && (
+        <JoinLinkDialog society={society} open={joinLinkOpen} onOpenChange={setJoinLinkOpen} />
+      )}
+
       <RemoveMemberDialog
         key={removing?.id}
-        member={removing}
+        member={scoped(removing)}
         needsApproval={needsApproval}
         onOpenChange={(open) => !open && setRemoving(undefined)}
       />
       {occupancyOf && (
         <OccupancyDialog
           key={`occupancy-${changeKey}`}
-          current={occupancyOf.occupancy}
-          owner={{
-            id: occupancyOf.id,
-            fullName: occupancyOf.fullName,
-            house: formatHouse(occupancyOf.block, occupancyOf.houseNumber),
-          }}
+          houses={occupancyOf.houses}
+          owner={{ id: occupancyOf.id, fullName: occupancyOf.fullName }}
           needsApproval={needsApproval}
           open={!!occupancyOf}
           onOpenChange={(open) => !open && setOccupancyOf(undefined)}
@@ -388,7 +445,7 @@ export function MembersTable({ societies, invitableRoles, ownerHouse, changeable
       )}
       <ChangeMemberDialog
         key={changeKey}
-        member={changing}
+        member={scoped(changing)}
         needsApproval={needsApproval}
         onOpenChange={(open) => !open && setChanging(undefined)}
       />

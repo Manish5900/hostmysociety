@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Separator } from "@/components/ui/separator"
 import { requireUser } from "@/lib/auth/guards"
-import { canRequestHouse } from "@/lib/constants/requests"
+import { actsDirectly, canRequestHouse } from "@/lib/constants/requests"
 import { USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
 
 export default async function SettingsPage() {
@@ -55,6 +55,7 @@ export default async function SettingsPage() {
 
       {canRequestHouse(user.role) && <HouseDetailsCard
           linkedToSociety={!!user.society}
+          applyDirectly={actsDirectly(user.role)}
           owner={user.role === UserRole.Owner ? { id: user._id.toString(), fullName: user.fullName } : undefined}
         />}
 

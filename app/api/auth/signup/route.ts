@@ -33,8 +33,7 @@ export const POST = route(async (request) => {
       email: normalizedEmail,
       passwordHash: await hashPassword(password),
       role,
-      block,
-      houseNumber,
+      houses: houseNumber ? [{ block: block || undefined, houseNumber }] : [],
       society: societyId,
     })
   } catch (error) {

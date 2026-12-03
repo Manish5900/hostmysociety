@@ -1,5 +1,7 @@
 import { z } from "zod"
 import { ApiError, json, paginated, parseBody, route } from "@/lib/api"
+import { formatHouse } from "@/lib/constants/requests"
+import { payloadHouses } from "@/lib/houses"
 import { assertSocietyAccess, requireActor } from "@/lib/auth/actor"
 import { findSociety } from "@/lib/society"
 import { assertCanManageMembers, inviteMember, listMembers, toMember } from "@/lib/society-member"
@@ -51,8 +53,12 @@ export const POST = route(async (request, ctx: Context) => {
       { status: 202 }
     )
   }
-  const message = emailSent
-    ? `${member.fullName} invited. Sign-in details sent to ${member.email}.`
-    : `${member.fullName} added, but the invitation email couldn't be sent. Use Resend invitation.`
+  // No email when the house went to the person's existing owner/tenant account.
+  const message =
+    emailSent === undefined
+      ? `${payloadHouses(values).map((house) => formatHouse(house.block, house.houseNumber)).join(", ")} added to ${member.fullName}'s account.`
+      : emailSent
+        ? `${member.fullName} invited. Sign-in details sent to ${member.email}.`
+        : `${member.fullName} added, but the invitation email couldn't be sent. Use Resend invitation.`
   return json({ message, emailSent, data: toMember(member) }, { status: 201 })
 })

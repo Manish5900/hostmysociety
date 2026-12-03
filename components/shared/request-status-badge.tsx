@@ -1,4 +1,4 @@
-import { BadgeCheckIcon, ClockIcon, XCircleIcon } from "lucide-react"
+import { BadgeCheckIcon, ClockIcon, TagIcon, XCircleIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { REQUEST_STATUS_LABELS, type RequestStatus } from "@/lib/constants/requests"
 import { cn } from "@/lib/utils"
@@ -26,6 +26,26 @@ export function RequestStatusBadge({
     <Badge variant="secondary" className={cn(CLASSES[status], className)}>
       <Icon />
       {label ?? REQUEST_STATUS_LABELS[status]}
+    </Badge>
+  )
+}
+
+/** A house the owner sold through a Change owner request: same chip shape as "Verified", muted. */
+export function SoldOutBadge({ className }: { className?: string }) {
+  return (
+    <Badge variant="secondary" className={cn("bg-muted text-muted-foreground", className)}>
+      <TagIcon />
+      Sold out
+    </Badge>
+  )
+}
+
+/** An owner's house with a Change owner request waiting for approval (amber, like Pending). */
+export function ChangeOwnerPendingBadge({ className }: { className?: string }) {
+  return (
+    <Badge variant="secondary" className={cn(CLASSES.pending, className)}>
+      <ClockIcon />
+      Requested to change owner
     </Badge>
   )
 }

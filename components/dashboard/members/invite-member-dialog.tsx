@@ -6,6 +6,8 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { Loader2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { FormField } from "@/components/auth/form-field"
+import { defaultHouseKey, HouseSelect } from "@/components/shared/house-select"
+import { missingBlockIndex, MoreHousesFields } from "@/components/shared/more-houses-fields"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -20,7 +22,9 @@ import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { useInviteMember } from "@/hooks/api/useMembers"
 import { ApiClientError } from "@/lib/api-client"
-import { isHouseRole, USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
+import { formatHouse } from "@/lib/constants/requests"
+import { canHaveHouses, isHouseRole, USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
+import { parseHouseKey } from "@/lib/houses"
 import { inviteMemberSchema, type InviteMemberInput, type InviteMemberValues } from "@/lib/validations/member"
 
 export type OwnerHouse = { block: string; houseNumber: string }
@@ -28,8 +32,8 @@ export type OwnerHouse = { block: string; houseNumber: string }
 /** Full width, same height as the text inputs. */
 const selectClass = "w-full [&_select]:h-10"
 
-/** Residents get a block and house; admins, security and others don't. */
-const hasHouse = (role?: string) => !!role && (isHouseRole(role) || role === UserRole.CommitteeMember)
+/** Owners, tenants, committee members and admins can have houses (several); security and others don't. */
+const hasHouse = (role?: string) => !!role && canHaveHouses(role)
 
 export type InviteSociety = { id: string; name: string; blocks: string[]; adminSlotsLeft: number }
 
@@ -40,8 +44,8 @@ type InviteMemberDialogProps = {
   defaultSocietyId?: string
   /** Roles the signed-in user may invite. */
   roles: readonly UserRole[]
-  /** Set when an owner invites: the tenant always gets this house. */
-  ownerHouse?: OwnerHouse
+  /** Set when an owner invites: the tenant gets one of these houses (picked when there are several). */
+  ownerHouses?: OwnerHouse[]
   /** Committee members and owners: the invite becomes a request; the account is created once approved. */
   needsApproval?: boolean
   open: boolean
@@ -56,7 +60,7 @@ export function InviteMemberDialog({
   societies,
   defaultSocietyId,
   roles,
-  ownerHouse,
+  ownerHouses,
   needsApproval = false,
   open,
   onOpenChange,
@@ -70,14 +74,20 @@ export function InviteMemberDialog({
   const pickSociety = societies.length > 1
 
   const blocks = society?.blocks ?? []
+  const ownerHouse = ownerHouses?.length ? ownerHouses : undefined
+  const startKey = ownerHouse ? defaultHouseKey(ownerHouse) : ""
+  const start = startKey ? parseHouseKey(startKey) : undefined
+  const ownerHouseLabel =
+    ownerHouse?.length === 1 ? formatHouse(ownerHouse[0].block, ownerHouse[0].houseNumber) : "one of your houses"
   const defaults: InviteMemberInput = {
     firstName: "",
     lastName: "",
     email: "",
     // A single allowed role (owner → tenant) is preselected.
     role: (roles.length === 1 ? roles[0] : "") as InviteMemberInput["role"],
-    block: ownerHouse?.block ?? "",
-    houseNumber: ownerHouse?.houseNumber ?? "",
+    block: start?.block ?? "",
+    houseNumber: start?.houseNumber ?? "",
+    moreHouses: [],
   }
 
   const {
@@ -92,6 +102,7 @@ export function InviteMemberDialog({
     defaultValues: defaults,
   })
   const role = useWatch({ control, name: "role" })
+  const [houseKeyValue, setHouseKeyValue] = useState(startKey)
   const houseRequired = !!role && isHouseRole(role)
   const showHouse = !ownerHouse && hasHouse(role)
 
@@ -103,8 +114,15 @@ export function InviteMemberDialog({
 
   async function onSubmit(values: InviteMemberValues) {
     if (!society) return
-    // Drop a house typed in before switching to a role without one.
+    // Named blocks are required on every extra house too.
+    const missing = hasHouse(values.role) ? missingBlockIndex(blocks, values.moreHouses) : -1
+    if (missing >= 0) {
+      setError(`moreHouses.${missing}.block`, { message: "Select a block/wing" }, { shouldFocus: true })
+      return
+    }
+    // Drop houses typed in before switching to a role without them (only owners/tenants have several).
     const payload = hasHouse(values.role) || ownerHouse ? values : { ...values, block: "", houseNumber: "" }
+    if (!hasHouse(values.role) || ownerHouse) payload.moreHouses = []
     try {
       const { message, emailSent } = await inviteMember({ societyId: society.id, values: payload })
       if (emailSent === false) toast.warning(message)
@@ -126,13 +144,13 @@ export function InviteMemberDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="max-h-[90svh] overflow-y-auto sm:max-w-md">
         <form onSubmit={submit} noValidate className="grid gap-4">
           <DialogHeader>
             <DialogTitle>{ownerHouse ? "Invite tenant" : "Invite member"}</DialogTitle>
             <DialogDescription>
               {ownerHouse
-                ? `Sent to the admin and committee for approval. Once approved, your tenant joins ${ownerHouse.block}-${ownerHouse.houseNumber} and gets an email with their own password.`
+                ? `Sent to the admin and committee for approval. Once approved, your tenant joins ${ownerHouseLabel} and gets an email with their own password (or the house is added to their account if they already rent here).`
                 : needsApproval
                   ? "Sent to the admin and committee for approval. They get an email with their own password once it's approved."
                   : "They get an email with their own password to sign in."}
@@ -175,6 +193,21 @@ export function InviteMemberDialog({
             <FormField id="member-lastName" label="Last name" autoComplete="off" error={errors.lastName?.message} {...register("lastName")} />
           </div>
           <FormField id="member-email" label="Email" type="email" autoComplete="off" error={errors.email?.message} {...register("email")} />
+
+          {ownerHouse && ownerHouse.length > 1 && (
+            <HouseSelect
+              id="member-owner-house"
+              houses={ownerHouse}
+              value={houseKeyValue}
+              onChange={(next) => {
+                setHouseKeyValue(next)
+                const house = parseHouseKey(next)
+                setValue("block", house.block ?? "")
+                setValue("houseNumber", house.houseNumber, { shouldValidate: true })
+              }}
+              error={errors.houseNumber?.message}
+            />
+          )}
 
           {!ownerHouse && (
             <Field data-invalid={!!errors.role}>
@@ -225,6 +258,18 @@ export function InviteMemberDialog({
                 {...register("houseNumber")}
               />
             </div>
+          )}
+
+          {/* Owners/tenants with several houses: one request, one approval, one invitation email. */}
+          {showHouse && (
+            <MoreHousesFields
+              control={control}
+              register={register}
+              errors={errors}
+              blocks={blocks}
+              idPrefix="member-house"
+              disabled={isSubmitting}
+            />
           )}
 
           <DialogFooter>

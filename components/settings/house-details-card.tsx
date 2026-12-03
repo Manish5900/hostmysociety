@@ -1,14 +1,14 @@
 "use client"
 
 import { useState } from "react"
-import { useForm, type Path } from "react-hook-form"
+import { useFieldArray, useForm, type Path } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { HomeIcon, Loader2Icon, PencilIcon, PlusIcon, RepeatIcon, UsersRoundIcon } from "lucide-react"
+import { HomeIcon, Loader2Icon, PencilIcon, PlusIcon, RepeatIcon, Trash2Icon, UsersRoundIcon } from "lucide-react"
 import { toast } from "sonner"
 import { FormField } from "@/components/auth/form-field"
 import { ChangeMemberDialog } from "@/components/dashboard/members/member-change-dialogs"
 import { OccupancyDialog } from "@/components/shared/occupancy-dialog"
-import { RequestStatusBadge } from "@/components/shared/request-status-badge"
+import { ChangeOwnerPendingBadge, RequestStatusBadge, SoldOutBadge } from "@/components/shared/request-status-badge"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
@@ -24,38 +24,49 @@ import {
 import { Field, FieldError, FieldLabel } from "@/components/ui/field"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Skeleton } from "@/components/ui/skeleton"
-import { useMyHouse, useRequestHouse } from "@/hooks/api/useRequests"
+import { useMyHouses, useRequestHouse } from "@/hooks/api/useRequests"
 import { ApiClientError } from "@/lib/api-client"
-import { actorLabel, OCCUPANCY_LABELS, REQUEST_STATUS, type RequestStatus } from "@/lib/constants/requests"
-import { formatDateTime, timeAgo } from "@/lib/format"
+import { actorLabel, formatHouse, OCCUPANCY_LABELS, REQUEST_STATUS, REQUEST_TYPE, type RequestStatus } from "@/lib/constants/requests"
 import { UserRole } from "@/lib/constants/roles"
-import type { MyHouse } from "@/lib/services/request.service"
-import { houseDetailsSchema, type HouseDetailsInput, type HouseDetailsValues } from "@/lib/validations/request"
+import { formatDateTime, timeAgo } from "@/lib/format"
+import { houseKey, type HouseRef } from "@/lib/houses"
+import type { MyHouseItem, RequestItem } from "@/lib/services/request.service"
+import {
+  addHousesSchema,
+  houseDetailsSchema,
+  type AddHousesInput,
+  type AddHousesValues,
+  type HouseDetailsInput,
+  type HouseDetailsValues,
+} from "@/lib/validations/request"
 
 /**
- * The user's block/wing and house number. Changes are sent as a request and only become the
- * verified house once a super admin, admin or committee member approves them.
+ * The user's verified houses (owners may own several, tenants rent several) and their house requests.
+ * Adding or changing a house is sent as a request and only shows as verified once a super admin, admin
+ * or committee member approves it.
  */
 export function HouseDetailsCard({
   linkedToSociety,
+  applyDirectly = false,
   owner,
 }: {
   linkedToSociety: boolean
-  /** Set for owners: they can change occupancy and hand the house to a new owner. */
+  /** Super admin / admin: their own houses are saved straight away (no approval). */
+  applyDirectly?: boolean
+  /** Set for owners: they can change each house's occupancy and hand a house to a new owner. */
   owner?: { id: string; fullName: string }
 }) {
-  const isOwner = !!owner
-  const [handingOver, setHandingOver] = useState(false)
-  const { house, isLoading } = useMyHouse()
-  const [open, setOpen] = useState(false)
-  const [occupancyOpen, setOccupancyOpen] = useState(false)
-  // Bumped on every open so the form starts from the latest values.
+  const { myHouses, isLoading } = useMyHouses()
+  // Bumped on every open so dialogs start from the latest values.
   const [formKey, setFormKey] = useState(0)
-  const pending = house?.request?.status === REQUEST_STATUS.PENDING
+  const [houseForm, setHouseForm] = useState<{ from?: HouseRef } | null>(null)
+  const [occupancyOf, setOccupancyOf] = useState<MyHouseItem>()
+  const [handingOver, setHandingOver] = useState<MyHouseItem>()
+  const houses = myHouses?.houses ?? []
 
-  function openForm() {
+  function open<T>(set: (value: T) => void, value: T) {
     setFormKey((key) => key + 1)
-    setOpen(true)
+    set(value)
   }
 
   return (
@@ -63,13 +74,15 @@ export function HouseDetailsCard({
       <CardHeader>
         <CardTitle>House details</CardTitle>
         <CardDescription>
-          Your block/wing and house number. Changes are verified by your society&apos;s admin or committee.
+          {applyDirectly
+            ? "Your houses in the society. As an admin, new houses and changes are saved straight away."
+            : "Your houses in the society. New houses and changes are verified by your society's admin or committee."}
         </CardDescription>
-        {linkedToSociety && house && (
+        {linkedToSociety && myHouses && (
           <CardAction>
-            <Button variant="outline" className="cursor-pointer" onClick={openForm}>
-              {house.verified || house.request ? <PencilIcon /> : <PlusIcon />}
-              {pending ? "Update request" : house.verified ? "Change" : "Add house"}
+            <Button variant="outline" className="cursor-pointer" onClick={() => open(setHouseForm, {})}>
+              <PlusIcon />
+              Add house
             </Button>
           </CardAction>
         )}
@@ -77,87 +90,149 @@ export function HouseDetailsCard({
       <CardContent className="space-y-4">
         {!linkedToSociety ? (
           <p className="text-sm text-muted-foreground">You aren&apos;t linked to a society yet.</p>
-        ) : isLoading || !house ? (
+        ) : isLoading || !myHouses ? (
           <Skeleton className="h-12 w-full" />
         ) : (
           <>
-            {house.verified ? (
-              <HouseRow house={house.verified} label="Verified house" status={REQUEST_STATUS.APPROVED} />
-            ) : (
-              !house.request && <p className="text-sm text-muted-foreground">No house details added yet.</p>
+            {houses.length === 0 && myHouses.requests.length === 0 && myHouses.soldHouses.length === 0 && (
+              <p className="text-sm text-muted-foreground">No house details added yet.</p>
             )}
-            {house.request && (
-              <>
-                <HouseRow
-                  house={{ block: house.request.block, houseNumber: house.request.houseNumber ?? "" }}
-                  label={`${house.verified ? "Requested change" : "Requested house"} · ${formatDateTime(house.request.createdAt)} (${timeAgo(house.request.createdAt)})`}
-                  status={house.request.status}
-                />
-                {house.request.status === REQUEST_STATUS.REJECTED && (
-                  <Alert variant="destructive">
-                    <AlertTitle>
-                      Rejected
-                      {house.request.reviewedBy &&
-                        ` by ${actorLabel(house.request.reviewedBy.name, house.request.reviewedBy.role, false)} · ${formatDateTime(house.request.reviewedBy.at)}`}
-                    </AlertTitle>
-                    <AlertDescription>
-                      {house.request.rejectionReason || "No reason given."} You can send a corrected request.
-                    </AlertDescription>
-                  </Alert>
-                )}
-              </>
-            )}
-            {isOwner && house.verified && (
-              <>
-                <OccupancySection
-                  house={house}
-                  onChange={() => {
-                    setFormKey((key) => key + 1)
-                    setOccupancyOpen(true)
-                  }}
-                />
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed p-3">
-                  <p className="text-sm text-muted-foreground">Sold or handed over your house? Request a change of owner.</p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="cursor-pointer"
-                    onClick={() => {
-                      setFormKey((key) => key + 1)
-                      setHandingOver(true)
-                    }}
-                  >
-                    <RepeatIcon />
-                    Change owner
-                  </Button>
+
+            {houses.map((house) => {
+              const sale = house.changeOwnerRequest
+              // A change of owner waiting for approval locks the house until it's decided.
+              const selling = sale?.status === REQUEST_STATUS.PENDING
+              return (
+                <div key={houseKey(house)} className="space-y-3 rounded-lg border p-3">
+                  <HouseRow
+                    house={house}
+                    label="Verified house"
+                    status={REQUEST_STATUS.APPROVED}
+                    badge={selling ? <ChangeOwnerPendingBadge /> : undefined}
+                    action={
+                      !selling && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="cursor-pointer"
+                          onClick={() => open(setHouseForm, { from: house })}
+                        >
+                          <PencilIcon />
+                          Change
+                        </Button>
+                      )
+                    }
+                  />
+                  {owner && (
+                    <>
+                      <OccupancyRow house={house} locked={selling} onChange={() => open(setOccupancyOf, house)} />
+                      {sale && selling ? (
+                        <div className="space-y-1 border-t pt-3 text-sm">
+                          <p>
+                            <span className="text-muted-foreground">New owner: </span>
+                            <span className="font-medium">
+                              {sale.person ? `${sale.person.firstName} ${sale.person.lastName}` : "—"}
+                            </span>
+                            {sale.person && <span className="text-muted-foreground"> · {sale.person.email}</span>}
+                          </p>
+                          <p className="text-muted-foreground">
+                            Requested {formatDateTime(sale.createdAt)} ({timeAgo(sale.createdAt)}). Waiting for the admin or
+                            committee; this house can&apos;t be changed until then.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2 border-t pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <p className="text-sm text-muted-foreground">Sold or handed over this house?</p>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="cursor-pointer"
+                              onClick={() => open(setHandingOver, house)}
+                            >
+                              <RepeatIcon />
+                              Change owner
+                            </Button>
+                          </div>
+                          {sale?.status === REQUEST_STATUS.REJECTED && (
+                            <p className="text-sm text-destructive">
+                              Change of owner
+                              {sale.person ? ` to ${sale.person.firstName} ${sale.person.lastName}` : ""} rejected
+                              {sale.reviewedBy &&
+                                ` by ${actorLabel(sale.reviewedBy.name, sale.reviewedBy.role, false)} · ${formatDateTime(sale.reviewedBy.at)}`}
+                              : {sale.rejectionReason || "No reason given."}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  )}
                 </div>
-              </>
-            )}
+              )
+            })}
+
+            {myHouses.requests.map((request) => (
+              <HouseRequestRow key={request.id} request={request} />
+            ))}
+
+            {/* Sold through Change owner: kept for reference, no actions. */}
+            {myHouses.soldHouses.map((sold) => (
+              <div key={`sold-${houseKey(sold)}`} className="rounded-lg border bg-muted/30 p-3 opacity-80">
+                <HouseRow
+                  house={sold}
+                  label={`Sold${sold.soldTo ? ` to ${sold.soldTo}` : ""} · ${formatDateTime(sold.soldAt)} (${timeAgo(sold.soldAt)})`}
+                  badge={<SoldOutBadge />}
+                />
+              </div>
+            ))}
           </>
         )}
       </CardContent>
-      {house && <HouseRequestDialog key={formKey} house={house} open={open} onOpenChange={setOpen} />}
-      {owner && house?.verified && (
+
+      {myHouses && houseForm && !houseForm.from && (
+        <AddHousesDialog
+          applyDirectly={applyDirectly}
+          key={formKey}
+          blocks={myHouses.blocks}
+          open
+          onOpenChange={(next) => !next && setHouseForm(null)}
+        />
+      )}
+      {myHouses && houseForm?.from && (
+        <HouseRequestDialog
+          applyDirectly={applyDirectly}
+          key={formKey}
+          blocks={myHouses.blocks}
+          from={houseForm.from}
+          open
+          onOpenChange={(next) => !next && setHouseForm(null)}
+        />
+      )}
+      {owner && (
         <ChangeMemberDialog
           key={`owner-${formKey}`}
           member={
             handingOver
-              ? { id: owner.id, fullName: owner.fullName, role: UserRole.Owner, ...house.verified }
+              ? { id: owner.id, fullName: owner.fullName, role: UserRole.Owner, houses, house: handingOver }
               : undefined
           }
           self
           needsApproval
-          onOpenChange={(next) => !next && setHandingOver(false)}
+          onOpenChange={(next) => !next && setHandingOver(undefined)}
         />
       )}
-      {house && isOwner && (
+      {owner && occupancyOf && (
         <OccupancyDialog
           key={`occupancy-${formKey}`}
-          current={house.occupancy}
-          pending={house.occupancyRequest?.status === REQUEST_STATUS.PENDING ? house.occupancyRequest.occupancy : null}
+          houses={houses.map((house) => ({
+            ...house,
+            pending:
+              house.occupancyRequest?.status === REQUEST_STATUS.PENDING ? house.occupancyRequest.occupancy : null,
+          }))}
+          house={occupancyOf}
           needsApproval
-          open={occupancyOpen}
-          onOpenChange={setOccupancyOpen}
+          open
+          onOpenChange={(next) => !next && setOccupancyOf(undefined)}
         />
       )}
     </Card>
@@ -168,14 +243,19 @@ function HouseRow({
   house,
   label,
   status,
+  badge,
+  action,
 }: {
   house: { block: string | null; houseNumber: string }
   label: string
-  status: RequestStatus
+  status?: RequestStatus
+  /** Replaces the status chip (e.g. "Sold out"). */
+  badge?: React.ReactNode
+  action?: React.ReactNode
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-lg border p-3">
-      <div className="flex size-9 items-center justify-center rounded-md bg-muted text-muted-foreground">
+    <div className="flex items-center gap-3">
+      <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
         <HomeIcon className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
@@ -184,24 +264,236 @@ function HouseRow({
           {house.block ? `Block ${house.block} · ` : ""}House {house.houseNumber}
         </p>
       </div>
-      <RequestStatusBadge status={status} label={status === REQUEST_STATUS.APPROVED ? "Verified" : undefined} />
+      {badge ??
+        (status && <RequestStatusBadge status={status} label={status === REQUEST_STATUS.APPROVED ? "Verified" : undefined} />)}
+      {action}
     </div>
   )
 }
 
-/** Modal to request a block/wing and house number. Remount it (new `key`) to start fresh. */
-function HouseRequestDialog({
-  house,
+/** An open or rejected House add / House change request. */
+function HouseRequestRow({ request }: { request: RequestItem }) {
+  const isChange = request.type === REQUEST_TYPE.HOUSE_CHANGE
+  const from = formatHouse(request.fromBlock, request.fromHouseNumber)
+  const label = `${isChange ? `Requested change${from ? ` of ${from}` : ""}` : "Requested house"} · ${formatDateTime(request.createdAt)} (${timeAgo(request.createdAt)})`
+  return (
+    <div className="space-y-3 rounded-lg border border-dashed p-3">
+      {request.houses.map((house, index) => (
+        <HouseRow
+          key={houseKey(house)}
+          house={house}
+          label={request.houses.length > 1 ? `${label} · ${index + 1} of ${request.houses.length}` : label}
+          status={request.status}
+        />
+      ))}
+      {request.status === REQUEST_STATUS.REJECTED && (
+        <Alert variant="destructive">
+          <AlertTitle>
+            Rejected
+            {request.reviewedBy &&
+              ` by ${actorLabel(request.reviewedBy.name, request.reviewedBy.role, false)} · ${formatDateTime(request.reviewedBy.at)}`}
+          </AlertTitle>
+          <AlertDescription>{request.rejectionReason || "No reason given."} You can send a corrected request.</AlertDescription>
+        </Alert>
+      )}
+    </div>
+  )
+}
+
+const MAX_HOUSES = 10
+const emptyHouse = { block: "", houseNumber: "" }
+
+/**
+ * Modal to request one or more new houses, sent as a single House add request (approved together).
+ * Remount (new `key`) to start fresh.
+ */
+function AddHousesDialog({
+  blocks,
+  applyDirectly,
   open,
   onOpenChange,
 }: {
-  house: MyHouse
+  blocks: string[]
+  /** Admins: saved straight away, so no approval wording. */
+  applyDirectly: boolean
   open: boolean
   onOpenChange: (open: boolean) => void
 }) {
   const { requestHouse } = useRequestHouse()
-  // Start from the open request, else the verified house.
-  const start = house.request?.status === REQUEST_STATUS.PENDING ? house.request : house.verified
+  const {
+    control,
+    register,
+    setError,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<AddHousesInput, unknown, AddHousesValues>({
+    resolver: zodResolver(addHousesSchema),
+    defaultValues: { houses: [emptyHouse] },
+  })
+  const { fields, append, remove } = useFieldArray({ control, name: "houses" })
+
+  async function onSubmit({ houses }: AddHousesValues) {
+    if (blocks.length) {
+      const missing = houses.findIndex((house) => !house.block)
+      if (missing >= 0) {
+        setError(`houses.${missing}.block`, { message: "Select a block/wing" }, { shouldFocus: true })
+        return
+      }
+    }
+    // All houses go in one House add request: one approval for the admin or committee.
+    const [first, ...moreHouses] = houses
+    try {
+      const { message } = await requestHouse({ ...first, moreHouses })
+      toast.success(
+        houses.length === 1
+          ? message
+          : applyDirectly
+            ? `${houses.length} houses added.`
+            : `Request for ${houses.length} houses sent for approval.`
+      )
+    } catch (error) {
+      if (!(error instanceof ApiClientError)) {
+        toast.error("Something went wrong")
+        return
+      }
+      // Server paths: "block" / "houseNumber" (house 1) or "moreHouses.<i>.<field>" (house i + 2).
+      for (const [path, messages] of Object.entries(error.fieldErrors ?? {})) {
+        const match = /^(?:moreHouses\.(\d+)\.)?(block|houseNumber)$/.exec(path)
+        if (!match || !messages?.[0]) continue
+        const index = match[1] === undefined ? 0 : Number(match[1]) + 1
+        setError(`houses.${index}.${match[2] as "block" | "houseNumber"}`, { message: messages[0] }, { shouldFocus: true })
+      }
+      toast.error(error.message)
+      return
+    }
+    onOpenChange(false)
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
+      <DialogContent className="sm:max-w-md">
+        <form onSubmit={handleSubmit(onSubmit)} noValidate className="grid min-h-0 gap-4">
+          <DialogHeader>
+            <DialogTitle>{fields.length > 1 ? "Add houses" : "Add a house"}</DialogTitle>
+            <DialogDescription>
+              {applyDirectly
+                ? "Saved to your profile straight away. Each house must not already be linked to another member."
+                : fields.length > 1
+                  ? "Sent as one request to your society's admin and committee: all houses are approved together."
+                  : "Sent to your society's admin and committee for approval."}{" "}
+              Your other houses stay as they are.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="-mx-1 grid max-h-[55vh] gap-4 overflow-y-auto px-1">
+            {fields.map((field, index) => {
+              const rowErrors = errors.houses?.[index]
+              return (
+                <div key={field.id} className="grid gap-3 rounded-lg border p-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-sm font-medium">House {index + 1}</p>
+                    {fields.length > 1 && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        className="cursor-pointer text-muted-foreground hover:text-destructive"
+                        aria-label={`Remove house ${index + 1}`}
+                        disabled={isSubmitting}
+                        onClick={() => remove(index)}
+                      >
+                        <Trash2Icon />
+                      </Button>
+                    )}
+                  </div>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    {blocks.length > 0 ? (
+                      <Field data-invalid={!!rowErrors?.block}>
+                        <FieldLabel htmlFor={`house-${index}-block`}>Block/Wing</FieldLabel>
+                        <NativeSelect
+                          id={`house-${index}-block`}
+                          className="w-full [&_select]:h-10"
+                          aria-invalid={!!rowErrors?.block}
+                          {...register(`houses.${index}.block`)}
+                        >
+                          <NativeSelectOption value="" disabled>
+                            Select
+                          </NativeSelectOption>
+                          {blocks.map((block) => (
+                            <NativeSelectOption key={block} value={block}>
+                              {block}
+                            </NativeSelectOption>
+                          ))}
+                        </NativeSelect>
+                        {rowErrors?.block && <FieldError>{rowErrors.block.message}</FieldError>}
+                      </Field>
+                    ) : (
+                      <FormField
+                        id={`house-${index}-block`}
+                        label="Block/Wing (optional)"
+                        autoComplete="off"
+                        error={rowErrors?.block?.message}
+                        {...register(`houses.${index}.block`)}
+                      />
+                    )}
+                    <FormField
+                      id={`house-${index}-number`}
+                      label="House number"
+                      autoComplete="off"
+                      placeholder="e.g. 204"
+                      error={rowErrors?.houseNumber?.message}
+                      {...register(`houses.${index}.houseNumber`)}
+                    />
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {fields.length < MAX_HOUSES && (
+            <Button
+              type="button"
+              variant="outline"
+              className="cursor-pointer justify-self-start border-dashed"
+              disabled={isSubmitting}
+              onClick={() => append(emptyHouse, { focusName: `houses.${fields.length}.${blocks.length ? "block" : "houseNumber"}` })}
+            >
+              <PlusIcon />
+              Add another house
+            </Button>
+          )}
+
+          <DialogFooter>
+            <DialogClose render={<Button type="button" variant="outline" className="cursor-pointer" disabled={isSubmitting} />}>
+              Cancel
+            </DialogClose>
+            <Button type="submit" className="cursor-pointer" disabled={isSubmitting}>
+              {isSubmitting && <Loader2Icon className="animate-spin" />}
+              {applyDirectly ? (fields.length > 1 ? "Add houses" : "Add house") : "Send for approval"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+/** Modal to change one of the user's houses (`from`) to another. Remount (new `key`) to start fresh. */
+function HouseRequestDialog({
+  blocks,
+  applyDirectly,
+  from,
+  open,
+  onOpenChange,
+}: {
+  blocks: string[]
+  /** Admins: saved straight away, so no approval wording. */
+  applyDirectly: boolean
+  from?: HouseRef
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
+  const { requestHouse } = useRequestHouse()
   const {
     register,
     setError,
@@ -209,16 +501,17 @@ function HouseRequestDialog({
     formState: { errors, isSubmitting },
   } = useForm<HouseDetailsInput, unknown, HouseDetailsValues>({
     resolver: zodResolver(houseDetailsSchema),
-    defaultValues: { block: start?.block ?? "", houseNumber: start?.houseNumber ?? "" },
+    defaultValues: { block: from?.block ?? "", houseNumber: from?.houseNumber ?? "" },
   })
 
   async function onSubmit(values: HouseDetailsValues) {
-    if (house.blocks.length && !values.block) {
+    if (blocks.length && !values.block) {
       setError("block", { message: "Select a block/wing" }, { shouldFocus: true })
       return
     }
     try {
-      const { message } = await requestHouse(values)
+      const payload = from ? { ...values, from: { block: from.block ?? "", houseNumber: from.houseNumber } } : values
+      const { message } = await requestHouse(payload)
       toast.success(message)
       onOpenChange(false)
     } catch (error) {
@@ -233,26 +526,29 @@ function HouseRequestDialog({
     }
   }
 
+  const fromLabel = from ? formatHouse(from.block, from.houseNumber) : ""
+
   return (
     <Dialog open={open} onOpenChange={(next) => !isSubmitting && onOpenChange(next)}>
       <DialogContent className="sm:max-w-md">
         <form onSubmit={handleSubmit(onSubmit)} noValidate className="grid gap-4">
           <DialogHeader>
-            <DialogTitle>House details</DialogTitle>
+            <DialogTitle>{from ? `Change ${fromLabel}` : "Add a house"}</DialogTitle>
             <DialogDescription>
-              Sent to your society&apos;s admin and committee for approval.
-              {house.verified && " Your verified house stays until the change is approved."}
+              {applyDirectly
+                ? `${fromLabel} changes straight away. The new house must not already be linked to another member.`
+                : `Sent to your society's admin and committee for approval. ${fromLabel} stays verified until the change is approved.`}
             </DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 sm:grid-cols-2">
-            {house.blocks.length > 0 ? (
+            {blocks.length > 0 ? (
               <Field data-invalid={!!errors.block}>
                 <FieldLabel htmlFor="house-block">Block/Wing</FieldLabel>
                 <NativeSelect id="house-block" className="w-full [&_select]:h-10" aria-invalid={!!errors.block} {...register("block")}>
                   <NativeSelectOption value="" disabled>
                     Select
                   </NativeSelectOption>
-                  {house.blocks.map((block) => (
+                  {blocks.map((block) => (
                     <NativeSelectOption key={block} value={block}>
                       {block}
                     </NativeSelectOption>
@@ -278,7 +574,7 @@ function HouseRequestDialog({
             </DialogClose>
             <Button type="submit" className="cursor-pointer" disabled={isSubmitting}>
               {isSubmitting && <Loader2Icon className="animate-spin" />}
-              Send for approval
+              {applyDirectly ? "Save change" : "Send for approval"}
             </Button>
           </DialogFooter>
         </form>
@@ -288,21 +584,23 @@ function HouseRequestDialog({
 }
 
 /** Owners: who lives in the house, with the latest occupancy change request. */
-function OccupancySection({ house, onChange }: { house: MyHouse; onChange: () => void }) {
+function OccupancyRow({ house, locked = false, onChange }: { house: MyHouseItem; locked?: boolean; onChange: () => void }) {
   const request = house.occupancyRequest
   return (
-    <div className="space-y-3 rounded-lg border p-3">
+    <div className="space-y-2 border-t pt-3">
       <div className="flex items-center gap-3">
-        <div className="flex size-9 items-center justify-center rounded-md bg-muted text-muted-foreground">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
           <UsersRoundIcon className="size-4" />
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-xs text-muted-foreground">Occupancy</p>
           <p className="font-medium">{house.occupancy ? OCCUPANCY_LABELS[house.occupancy] : "Not set"}</p>
         </div>
-        <Button variant="outline" size="sm" className="cursor-pointer" onClick={onChange}>
-          {request?.status === REQUEST_STATUS.PENDING ? "Update request" : "Change"}
-        </Button>
+        {!locked && (
+          <Button variant="outline" size="sm" className="cursor-pointer" onClick={onChange}>
+            {request?.status === REQUEST_STATUS.PENDING ? "Update request" : "Change"}
+          </Button>
+        )}
       </div>
       {request?.occupancy && (
         <div className="flex flex-wrap items-center gap-2 text-sm">

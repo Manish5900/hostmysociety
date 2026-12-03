@@ -19,23 +19,88 @@ export const houseNumber = z
   .max(5, "Too long")
   .regex(/^[A-Za-z0-9-]+$/, "Letters, numbers and - only")
 
-/** Block/wing and house number a user asks to be set. Block may be blank for societies without named blocks. */
-export const houseDetailsSchema = z.object({
-  block: z.string().trim().max(30, "Too long").default(""),
-  houseNumber,
+const block = z.string().trim().max(30, "Too long").default("")
+
+/** One of a member's houses (block may be blank for societies without named blocks). */
+export const houseRefSchema = z.object({ block, houseNumber })
+
+/** Most houses one request may carry. */
+export const MAX_HOUSES_PER_REQUEST = 10
+
+const houseKeyOf = (house: { block?: string; houseNumber?: string }) =>
+  `${(house.block ?? "").toLowerCase()}|${(house.houseNumber ?? "").toLowerCase()}`
+
+/** Houses after the first one in a single request (one approval, one email). */
+export const moreHousesSchema = z.array(houseRefSchema).max(MAX_HOUSES_PER_REQUEST - 1, "Too many houses").default([])
+
+/** Flags a house in `moreHouses` that repeats the first house or one before it. */
+export function refineNoDuplicateHouses(
+  data: { block?: string; houseNumber?: string; moreHouses?: { block: string; houseNumber: string }[] },
+  ctx: z.RefinementCtx
+) {
+  const seen = new Set(data.houseNumber ? [houseKeyOf(data)] : [])
+  data.moreHouses?.forEach((house, index) => {
+    const key = houseKeyOf(house)
+    if (seen.has(key)) ctx.addIssue({ code: "custom", message: "Already added above", path: ["moreHouses", index, "houseNumber"] })
+    seen.add(key)
+  })
+}
+
+/**
+ * Houses a user asks to be added (the first plus `moreHouses`, one House add request), or (with `from`)
+ * one of their verified houses to change to it. Block may be blank for societies without named blocks.
+ */
+export const houseDetailsSchema = z
+  .object({
+    block,
+    houseNumber,
+    moreHouses: moreHousesSchema,
+    from: houseRefSchema.optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.from && data.moreHouses.length) {
+      ctx.addIssue({ code: "custom", message: "Change one house at a time", path: ["moreHouses"] })
+    }
+    refineNoDuplicateHouses(data, ctx)
+  })
+
+/** Settings "Add houses" form: several new houses at once, sent as one House add request. */
+export const addHousesSchema = z.object({
+  houses: z
+    .array(houseRefSchema)
+    .min(1)
+    .max(MAX_HOUSES_PER_REQUEST)
+    .superRefine((houses, ctx) => {
+      const seen = new Set<string>()
+      houses.forEach((house, index) => {
+        const key = `${house.block.toLowerCase()}|${house.houseNumber.toLowerCase()}`
+        if (seen.has(key)) ctx.addIssue({ code: "custom", message: "Already added above", path: [index, "houseNumber"] })
+        seen.add(key)
+      })
+    }),
 })
 
 export const personSchema = z.object({ firstName, lastName, email })
 
 /** Requests raised from the Members page or Settings (adds come from the invite form instead). */
+// `house`: which of the member's houses it is about; may be left out when they have only one.
 export const raiseRequestSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.enum(REMOVE_REQUEST_TYPES), memberId: objectId, note }),
-  z.object({ type: z.enum(CHANGE_REQUEST_TYPES), memberId: objectId, person: personSchema, note }),
-  // `memberId`: the owner whose occupancy changes (committee, admin); owners leave it out for their own house.
+  z.object({ type: z.enum(REMOVE_REQUEST_TYPES), memberId: objectId, house: houseRefSchema.optional(), note }),
+  z.object({
+    type: z.enum(CHANGE_REQUEST_TYPES),
+    memberId: objectId,
+    house: houseRefSchema.optional(),
+    person: personSchema,
+    note,
+  }),
+  // `memberId`: the owner whose occupancy changes (committee, admin); owners leave it out for their own houses.
+  // `tenant`: required when changing to Rented; invited to the house once the change is approved.
   z.object({
     type: z.literal(REQUEST_TYPE.OCCUPANCY_CHANGE),
     occupancy: z.enum(Object.values(OCCUPANCY)),
     memberId: objectId.optional(),
+    house: houseRefSchema.optional(),
+    tenant: personSchema.optional(),
     note,
   }),
 ])
@@ -58,6 +123,9 @@ export const listRequestsQuerySchema = z.object({
 
 export type HouseDetailsInput = z.input<typeof houseDetailsSchema>
 export type HouseDetailsValues = z.output<typeof houseDetailsSchema>
+export type AddHousesInput = z.input<typeof addHousesSchema>
+export type AddHousesValues = z.output<typeof addHousesSchema>
+export type HouseRefValues = z.output<typeof houseRefSchema>
 export type PersonValues = z.output<typeof personSchema>
 export type RaiseRequestInput = z.input<typeof raiseRequestSchema>
 export type RaiseRequestValues = z.output<typeof raiseRequestSchema>

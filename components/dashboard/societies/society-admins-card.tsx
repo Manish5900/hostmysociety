@@ -40,10 +40,12 @@ type SocietyAdminsCardProps = {
   canInvite: boolean
   /** The society's `adminAllowed`: most active admins it may have. */
   adminLimit: number
+  /** Society admins viewing their own society: list only, no add / edit / resend. */
+  readOnly?: boolean
 }
 
-/** Admins of a society with add, edit and resend invitation. */
-export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: SocietyAdminsCardProps) {
+/** Admins of a society with add, edit and resend invitation (or just the list with `readOnly`). */
+export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit, readOnly = false }: SocietyAdminsCardProps) {
   const router = useRouter()
   const [formOpen, setFormOpen] = useState(false)
   const [editing, setEditing] = useState<SocietyAdmin>()
@@ -75,9 +77,18 @@ export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: 
       <CardHeader>
         <CardTitle>Admins</CardTitle>
         <CardDescription>
-          {activeAdmins} of {adminLimit} admins. Invitations are sent per admin. Pending admins haven&apos;t signed in yet; resend if they lost the email or
-          it failed.
+          {readOnly ? (
+            <>
+              {activeAdmins} of {adminLimit} admins. To add an admin, invite them from the Members page.
+            </>
+          ) : (
+            <>
+              {activeAdmins} of {adminLimit} admins. Invitations are sent per admin. Pending admins haven&apos;t signed in yet; resend
+              if they lost the email or it failed.
+            </>
+          )}
         </CardDescription>
+        {!readOnly && (
         <CardAction>
           <Tooltip>
             <TooltipTrigger render={<span className="inline-flex" />}>
@@ -94,6 +105,7 @@ export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: 
             {limitReached && <TooltipContent>This society already has {adminLimit} admins, the most allowed</TooltipContent>}
           </Tooltip>
         </CardAction>
+        )}
       </CardHeader>
       <CardContent>
         {admins.length === 0 ? (
@@ -105,7 +117,7 @@ export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: 
                 <TableHead>Name</TableHead>
                 <TableHead>Email</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                {!readOnly && <TableHead className="text-right">Actions</TableHead>}
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -119,6 +131,7 @@ export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: 
                     <TableCell>
                       <AdminStatusBadge status={admin.status} />
                     </TableCell>
+                    {!readOnly && (
                     <TableCell>
                       <div className="flex justify-end gap-1.5">
                         <Tooltip>
@@ -156,6 +169,7 @@ export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: 
                         </Tooltip>
                       </div>
                     </TableCell>
+                    )}
                   </TableRow>
                 )
               })}
@@ -164,7 +178,7 @@ export function SocietyAdminsCard({ societyId, admins, canInvite, adminLimit }: 
         )}
       </CardContent>
 
-      <AdminFormDialog societyId={societyId} admin={editing} open={formOpen} onOpenChange={setFormOpen} />
+      {!readOnly && <AdminFormDialog societyId={societyId} admin={editing} open={formOpen} onOpenChange={setFormOpen} />}
 
       <AlertDialog open={!!resending} onOpenChange={(open) => !isResending && !open && setResending(undefined)}>
         <AlertDialogContent size="sm">

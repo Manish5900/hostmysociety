@@ -6,7 +6,7 @@ import { SocietyStatusBadge } from "@/components/dashboard/societies/society-sta
 import { buttonVariants } from "@/components/ui/button"
 import { requireUser } from "@/lib/auth/guards"
 import { UserRole } from "@/lib/constants/roles"
-import { findSocietyAdmins, getSociety, toSocietyFormValues } from "@/lib/society"
+import { getSociety, toSocietyFormValues } from "@/lib/society"
 
 export default async function EditSocietyPage({ params, searchParams }: PageProps<"/societies/edit/[societyId]">) {
   await requireUser([UserRole.SuperAdmin])
@@ -41,7 +41,6 @@ export default async function EditSocietyPage({ params, searchParams }: PageProp
         societyId={societyId}
         initialValues={toSocietyFormValues(society)}
         cancelHref={returnHref}
-        admins={await findSocietyAdmins(societyId)}
       />
     </>
   )

@@ -85,7 +85,7 @@ export function HowItWorks() {
           {steps.map((s) => (
             <Card key={s.n} className="[--card-spacing:--spacing(6)]">
               <CardHeader>
-                <span className="bg-gradient-to-br from-primary to-fuchsia-500 bg-clip-text text-4xl font-semibold text-transparent">{s.n}</span>
+                <span className="bg-gradient-to-br from-primary to-highlight bg-clip-text text-4xl font-semibold text-transparent">{s.n}</span>
                 <CardTitle className="mt-2 text-base">{s.title}</CardTitle>
                 <CardDescription>{s.desc}</CardDescription>
               </CardHeader>
@@ -158,7 +158,7 @@ export function Cta() {
   return (
     <section className="px-4 pb-24 sm:px-6">
       <div className="relative mx-auto max-w-5xl overflow-hidden rounded-3xl bg-primary px-6 py-16 text-center text-primary-foreground">
-        <div aria-hidden className="absolute -right-20 -top-20 size-72 rounded-full bg-fuchsia-500/40 blur-3xl" />
+        <div aria-hidden className="absolute -right-20 -top-20 size-72 rounded-full bg-highlight/40 blur-3xl" />
         <div aria-hidden className="absolute -bottom-24 -left-16 size-72 rounded-full bg-white/20 blur-3xl" />
         <h2 className="relative text-balance text-3xl font-semibold tracking-tight sm:text-4xl">Ready to simplify society life?</h2>
         <p className="relative mx-auto mt-3 max-w-xl text-primary-foreground/80">Join the communities that replaced chaos with clarity.</p>
