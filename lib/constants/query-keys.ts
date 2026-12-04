@@ -25,6 +25,7 @@ export const REQUEST_QUERY = {
   LIST: "requests/list",
   RAISE: "requests/raise",
   REVIEW: "requests/review",
+  EDIT: "requests/edit",
 } as const
 
 export const AUTH_QUERY = {
@@ -35,4 +36,10 @@ export const AUTH_QUERY = {
   VERIFY_OTP: "auth/verify-otp",
   SET_PASSWORD: "auth/set-password",
   CHANGE_PASSWORD: "auth/change-password",
+} as const
+
+export const COMPLAINT_QUERY = {
+  LIST: "complaints/list",
+  RAISE: "complaints/raise",
+  UPDATE: "complaints/update",
 } as const

@@ -56,6 +56,7 @@ export default async function SettingsPage() {
       {canRequestHouse(user.role) && <HouseDetailsCard
           linkedToSociety={!!user.society}
           applyDirectly={actsDirectly(user.role)}
+          canSetOccupancy={[UserRole.Owner, UserRole.Admin, UserRole.CommitteeMember].includes(user.role)}
           owner={user.role === UserRole.Owner ? { id: user._id.toString(), fullName: user.fullName } : undefined}
         />}
 

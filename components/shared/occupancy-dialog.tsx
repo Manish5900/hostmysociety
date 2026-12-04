@@ -18,6 +18,7 @@ import { defaultHouseKey, HouseSelect } from "@/components/shared/house-select"
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { z } from "zod"
 import { FormField } from "@/components/auth/form-field"
+import { DatePicker } from "@/components/shared/date-picker"
 import { useRaiseRequest } from "@/hooks/api/useRequests"
 import { ApiClientError } from "@/lib/api-client"
 import { formatHouse, OCCUPANCY, OCCUPANCY_LABELS, REQUEST_TYPE, type Occupancy } from "@/lib/constants/requests"
@@ -51,12 +52,18 @@ export function OccupancyDialog({ houses, house: fixed, owner, needsApproval, op
   // Rented: the tenant to invite to the house along with the change.
   const [tenant, setTenant] = useState<PersonValues>({ firstName: "", lastName: "", email: "" })
   const [tenantErrors, setTenantErrors] = useState<Partial<Record<keyof PersonValues, string>>>({})
+  // Rented: the day the house is rented to the tenant from.
+  const [rentedFrom, setRentedFrom] = useState("")
+  const [rentedFromError, setRentedFromError] = useState<string>()
   const rented = occupancy === OCCUPANCY.RENTED
   const setTenantField = (field: keyof PersonValues, value: string) => {
     setTenant((prev) => ({ ...prev, [field]: value }))
     setTenantErrors((prev) => ({ ...prev, [field]: undefined }))
   }
   const current = selected?.occupancy ?? null
+  // Your own house's first occupancy (Owner-occupied / Vacant) is saved without approval (same rule as the server).
+  const firstSelfSetup = !owner && !current && !!occupancy && !rented
+  const approval = needsApproval && !firstSelfSetup
   const label = selected ? formatHouse(selected.block, selected.houseNumber) : null
 
   async function submit(event: React.FormEvent) {
@@ -78,6 +85,10 @@ export function OccupancyDialog({ houses, house: fixed, owner, needsApproval, op
         return
       }
       tenantValues = parsed.data
+      if (!rentedFrom) {
+        setRentedFromError("Pick the date it's rented from")
+        return
+      }
     }
     try {
       const { message } = await raiseRequest({
@@ -86,13 +97,16 @@ export function OccupancyDialog({ houses, house: fixed, owner, needsApproval, op
         memberId: owner?.id,
         house: { block: selected.block ?? "", houseNumber: selected.houseNumber },
         tenant: tenantValues,
+        rentedFrom: rented ? rentedFrom : undefined,
         note: "",
       })
       toast.success(message)
       onOpenChange(false)
     } catch (err) {
       const message = err instanceof ApiClientError ? err.message : "Something went wrong"
-      if (err instanceof ApiClientError && (err.fieldErrors?.email || err.fieldErrors?.tenant)) {
+      if (err instanceof ApiClientError && err.fieldErrors?.rentedFrom) {
+        setRentedFromError(err.fieldErrors.rentedFrom[0])
+      } else if (err instanceof ApiClientError && (err.fieldErrors?.email || err.fieldErrors?.tenant)) {
         setTenantErrors({ email: err.fieldErrors.email?.[0] ?? err.fieldErrors.tenant?.[0] })
       } else {
         setError(err instanceof ApiClientError ? (err.fieldErrors?.occupancy?.[0] ?? message) : message)
@@ -109,7 +123,8 @@ export function OccupancyDialog({ houses, house: fixed, owner, needsApproval, op
             <DialogTitle>{label && (fixed || houses.length === 1) ? `Occupancy of ${label}` : "House occupancy"}</DialogTitle>
             <DialogDescription>
               {owner ? `Who lives in ${owner.fullName}'s house.` : "Who lives in your house."}
-              {needsApproval && " Sent to the admin and committee for approval."}
+              {approval && " Sent to the admin and committee for approval."}
+              {needsApproval && firstSelfSetup && " Setting it for the first time is saved straight away."}
             </DialogDescription>
           </DialogHeader>
           {!fixed && houses.length > 1 && (
@@ -189,6 +204,17 @@ export function OccupancyDialog({ houses, house: fixed, owner, needsApproval, op
                 onChange={(event) => setTenantField("email", event.target.value)}
                 error={tenantErrors.email}
               />
+              <DatePicker
+                id="tenant-rented-from"
+                label="Rented from"
+                value={rentedFrom}
+                onChange={(value) => {
+                  setRentedFrom(value)
+                  setRentedFromError(undefined)
+                }}
+                description="The day the house is rented to this tenant from."
+                error={rentedFromError}
+              />
             </div>
           )}
           <DialogFooter>
@@ -197,7 +223,7 @@ export function OccupancyDialog({ houses, house: fixed, owner, needsApproval, op
             </DialogClose>
             <Button type="submit" className="cursor-pointer" disabled={isRaising}>
               {isRaising && <Loader2Icon className="animate-spin" />}
-              {needsApproval ? "Send for approval" : "Save"}
+              {approval ? "Send for approval" : "Save"}
             </Button>
           </DialogFooter>
         </form>

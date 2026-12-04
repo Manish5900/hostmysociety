@@ -33,3 +33,16 @@ export function timeAgo(value: string | Date) {
   }
   return "just now"
 }
+
+/** "1 Dec 2026" for a calendar date (an ISO date "2026-12-01" or a Date), in IST. */
+export function formatDate(value: string | Date) {
+  return dayMonthYear.format(new Date(value))
+}
+
+const isoDay = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" })
+
+/** Today's date in IST as "YYYY-MM-DD" (for comparing calendar dates). */
+export const todayIso = () => isoDay.format(new Date())
+
+/** The IST calendar day of a date as "YYYY-MM-DD" (e.g. to fill a date picker). */
+export const toIsoDay = (value: string | Date) => isoDay.format(new Date(value))

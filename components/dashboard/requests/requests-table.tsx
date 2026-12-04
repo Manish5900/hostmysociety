@@ -1,9 +1,10 @@
 "use client"
 
 import { useState } from "react"
-import { CheckIcon, HistoryIcon, InboxIcon, Loader2Icon, MailIcon, XIcon } from "lucide-react"
+import { CalendarIcon, CheckIcon, HistoryIcon, PencilIcon, InboxIcon, Loader2Icon, MailIcon, XIcon } from "lucide-react"
 import { toast } from "sonner"
 import { describeRequest } from "@/components/dashboard/requests/describe-request"
+import { EditRequestDialog } from "@/components/dashboard/requests/edit-request-dialog"
 import { RequestHistoryDialog } from "@/components/dashboard/requests/request-history-dialog"
 import { DataTable, type DataTableColumn, type DataTableSort } from "@/components/shared/data-table"
 import { DateTime } from "@/components/shared/date-time"
@@ -36,6 +37,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useRequests, useReviewRequest } from "@/hooks/api/useRequests"
 import { ApiClientError } from "@/lib/api-client"
+import { formatDate } from "@/lib/format"
 import {
   actorLabel,
   REQUEST_STATUS,
@@ -55,7 +57,8 @@ const PAGE_SIZE = 10
 const TONES = {
   approve: "bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/20 hover:text-emerald-700 dark:text-emerald-400",
   reject: "bg-destructive/10 text-destructive hover:bg-destructive/20 hover:text-destructive",
-  history: "bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary",
+  history: "bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary dark:bg-primary/20 dark:text-brand-900",
+  edit: "bg-primary/10 text-primary hover:bg-primary/20 hover:text-primary dark:bg-primary/20 dark:text-brand-900",
 }
 
 const iconButton = (tone: keyof typeof TONES) =>
@@ -84,6 +87,7 @@ export function RequestsTable({ societies, isReviewer, requestTypes }: RequestsT
   const [sort, setSort] = useState<DataTableSort>()
   const [approving, setApproving] = useState<RequestRow>()
   const [historyOf, setHistoryOf] = useState<RequestRow>()
+  const [editing, setEditing] = useState<RequestRow>()
   const [rejecting, setRejecting] = useState<RequestRow>()
   const [reason, setReason] = useState("")
   const [busy, setBusy] = useState(false)
@@ -147,7 +151,19 @@ export function RequestsTable({ societies, isReviewer, requestTypes }: RequestsT
               </span>
             </div>
           )}
-          {request.note &&<div className="text-xs text-muted-foreground">“{request.note}”</div>}
+          {request.transferDate && (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <CalendarIcon className="size-3 shrink-0" />
+              Ownership transferred on {formatDate(request.transferDate)}
+            </div>
+          )}
+          {request.rentedFrom && (
+            <div className="flex items-center gap-1 text-xs text-muted-foreground">
+              <CalendarIcon className="size-3 shrink-0" />
+              Rented from {formatDate(request.rentedFrom)}
+            </div>
+          )}
+          {request.note && <div className="text-xs text-muted-foreground">“{request.note}”</div>}
         </div>
       ),
     },
@@ -242,6 +258,18 @@ export function RequestsTable({ societies, isReviewer, requestTypes }: RequestsT
                   <TooltipContent>{hint ?? "Reject"}</TooltipContent>
                 </Tooltip>
               </>
+            )}
+            {request.canEdit && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button type="button" aria-label="Edit request" className={iconButton("edit")} onClick={() => setEditing(request)} />
+                  }
+                >
+                  <PencilIcon />
+                </TooltipTrigger>
+                <TooltipContent>Edit</TooltipContent>
+              </Tooltip>
             )}
             <Tooltip>
               <TooltipTrigger
@@ -344,6 +372,9 @@ export function RequestsTable({ societies, isReviewer, requestTypes }: RequestsT
       </CardContent>
 
       <RequestHistoryDialog request={historyOf} onOpenChange={(open) => !open && setHistoryOf(undefined)} />
+      {editing && (
+        <EditRequestDialog key={editing.id} request={editing} onOpenChange={(open) => !open && setEditing(undefined)} />
+      )}
 
       <AlertDialog open={!!approving} onOpenChange={(open) => !busy && !open && setApproving(undefined)}>
         <AlertDialogContent size="sm">

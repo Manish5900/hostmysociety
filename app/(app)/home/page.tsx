@@ -11,6 +11,7 @@ import { buttonVariants } from "@/components/ui/button"
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { requireUser } from "@/lib/auth/guards"
+import { formatDate } from "@/lib/format"
 import type { SocietyStatus } from "@/lib/constants/config"
 import {
   formatHouse,
@@ -216,7 +217,12 @@ export default async function HomePage() {
                       </div>
                     </TableCell>
                     {isOwner && <TableCell>—</TableCell>}
-                    {otherRole && <TableCell>{sold.soldTo ? `Sold to ${sold.soldTo}` : "—"}</TableCell>}
+                    {otherRole && (
+                      <TableCell>
+                        {sold.soldTo ? `Sold to ${sold.soldTo}` : "Sold"}
+                        {sold.transferredOn && ` · transferred on ${formatDate(sold.transferredOn)}`}
+                      </TableCell>
+                    )}
                   </TableRow>
                 ))}
               </TableBody>

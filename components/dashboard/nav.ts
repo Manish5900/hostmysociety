@@ -1,4 +1,4 @@
-import { Building2Icon, HouseIcon, InboxIcon, LayoutDashboardIcon, LifeBuoyIcon, SettingsIcon, UsersIcon, type LucideIcon } from "lucide-react"
+import { Building2Icon, HouseIcon, InboxIcon, LayoutDashboardIcon, LayoutGridIcon, MessageSquareWarningIcon, LifeBuoyIcon, SettingsIcon, UsersIcon, type LucideIcon } from "lucide-react"
 import { DASHBOARD_ROLES, RESIDENT_ROLES, STAFF_ROLES, UserRole } from "@/lib/constants/roles"
 
 export type NavItem = { title: string; href: string; icon: LucideIcon; roles: readonly UserRole[] }
@@ -9,7 +9,12 @@ export const DASHBOARD_NAV: NavItem[] = [
   { title: "Home", href: "/home", icon: HouseIcon, roles: RESIDENT_ROLES },
   { title: "Societies", href: "/societies", icon: Building2Icon, roles: [UserRole.SuperAdmin] },
   { title: "Members", href: "/members", icon: UsersIcon, roles: STAFF_ROLES },
+  // Every house from the society structure, with owners, tenants and history.
+  // Staff see owners, tenants and history; everyone else only the house numbers.
+  { title: "Houses", href: "/houses", icon: LayoutGridIcon, roles: DASHBOARD_ROLES },
   { title: "Requests", href: "/requests", icon: InboxIcon, roles: DASHBOARD_ROLES },
+  // Anyone raises complaints; staff see and work on all of them.
+  { title: "Complaints", href: "/complaints", icon: MessageSquareWarningIcon, roles: DASHBOARD_ROLES },
   { title: "Settings", href: "/settings", icon: SettingsIcon, roles: DASHBOARD_ROLES },
 ]
 

@@ -21,6 +21,8 @@ const userSchema = new mongoose.Schema(
           houseNumber: { type: String, trim: true, required: true },
           // Owners: who lives in this house (see OCCUPANCY). Changed through an approved request.
           occupancy: { type: String, enum: Object.values(OCCUPANCY) },
+          // Tenants: the day they rent this house from (set when invited with an occupancy change to Rented).
+          rentedFrom: { type: Date },
           _id: false,
         },
       ],
@@ -36,6 +38,8 @@ const userSchema = new mongoose.Schema(
           soldAt: { type: Date, required: true },
           // Name of the new owner, copied at that moment.
           soldTo: { type: String, trim: true },
+          // The day ownership was legally transferred (from the Change owner request).
+          transferredOn: { type: Date },
           _id: false,
         },
       ],
@@ -94,12 +98,16 @@ export const User: UserModel =
 
 /** Plain copies of a user's houses (safe to send to the client). */
 export function toMemberHouses(
-  houses: readonly { block?: string | null; houseNumber: string; occupancy?: string | null }[] | null | undefined
+  houses:
+    | readonly { block?: string | null; houseNumber: string; occupancy?: string | null; rentedFrom?: Date | null }[]
+    | null
+    | undefined
 ): MemberHouse[] {
   return (houses ?? []).map((house) => ({
     block: house.block || null,
     houseNumber: house.houseNumber,
     occupancy: (house.occupancy as Occupancy | undefined) ?? null,
+    rentedFrom: house.rentedFrom?.toISOString() ?? null,
   }))
 }
 

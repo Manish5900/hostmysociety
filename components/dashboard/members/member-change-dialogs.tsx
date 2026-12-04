@@ -6,6 +6,7 @@ import { zodResolver } from "@hookform/resolvers/zod"
 import { Loader2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { FormField } from "@/components/auth/form-field"
+import { DatePicker } from "@/components/shared/date-picker"
 import { defaultHouseKey, HouseSelect } from "@/components/shared/house-select"
 import {
   AlertDialog,
@@ -168,6 +169,10 @@ export function ChangeMemberDialog({
   const { raiseRequest } = useRaiseRequest()
   const [note, setNote] = useState("")
   const choice = useHouseChoice(member)
+  // Change owner: the day ownership was legally transferred (required).
+  const isOwnerChange = member?.role === UserRole.Owner
+  const [transferDate, setTransferDate] = useState("")
+  const [transferError, setTransferError] = useState<string>()
   const {
     register,
     setError,
@@ -179,11 +184,16 @@ export function ChangeMemberDialog({
     if (!member) return
     const house = choice.validate()
     if (house === false) return
+    if (isOwnerChange && !transferDate) {
+      setTransferError("Pick the date ownership was transferred")
+      return
+    }
     try {
       const { message } = await raiseRequest({
         type: member.role === UserRole.Owner ? REQUEST_TYPE.CHANGE_OWNER : REQUEST_TYPE.CHANGE_TENANT,
         memberId: member.id,
         house,
+        transferDate: isOwnerChange ? transferDate : undefined,
         person,
         note: note.trim(),
       })
@@ -195,6 +205,10 @@ export function ChangeMemberDialog({
         return
       }
       for (const [path, messages] of Object.entries(error.fieldErrors ?? {})) {
+        if (path === "transferDate") {
+          setTransferError(messages?.[0])
+          continue
+        }
         const field = path.replace(/^person\./, "") as Path<PersonValues>
         if (messages?.[0]) setError(field, { message: messages[0] }, { shouldFocus: true })
       }
@@ -212,9 +226,12 @@ export function ChangeMemberDialog({
               The new {roleWord(member)} gets the house (and an email with their own password if they&apos;re new here),
               and {self ? "you are" : `${member?.fullName} is`} removed from it
               {needsApproval ? " once the request is approved" : ""}.
-              {(member?.houses.length ?? 0) > 1
-                ? ` ${self ? "Your" : "Their"} other houses stay as they are.`
-                : ` ${self ? "Your" : "Their"} account is deactivated.`}
+              {member?.house && !self
+                ? // Opened for one house (e.g. from the house page): we don't know their other houses here.
+                  " Their other houses stay as they are; an owner or tenant with no house left is deactivated (staff stay)."
+                : (member?.houses.length ?? 0) > 1
+                  ? ` ${self ? "Your" : "Their"} other houses stay as they are.`
+                  : ` ${self ? "Your" : "Their"} account is deactivated.`}
             </DialogDescription>
           </DialogHeader>
           {choice.picker}
@@ -223,6 +240,20 @@ export function ChangeMemberDialog({
             <FormField id="change-lastName" label="Last name" autoComplete="off" error={errors.lastName?.message} {...register("lastName")} />
           </div>
           <FormField id="change-email" label="Email" type="email" autoComplete="off" error={errors.email?.message} {...register("email")} />
+          {isOwnerChange && (
+            <DatePicker
+              id="change-transfer-date"
+              label="Ownership transferred on"
+              value={transferDate}
+              onChange={(value) => {
+                setTransferDate(value)
+                setTransferError(undefined)
+              }}
+              max={new Date()}
+              description="The day ownership was legally transferred to the new owner."
+              error={transferError}
+            />
+          )}
           <Field>
             <FieldLabel htmlFor="change-note">Note (optional)</FieldLabel>
             <Textarea

@@ -1,5 +1,6 @@
 import { formatHouse, OCCUPANCY_LABELS, REQUEST_TYPE } from "@/lib/constants/requests"
 import { USER_ROLE_LABELS } from "@/lib/constants/roles"
+import { formatDate } from "@/lib/format"
 import type { RequestRow } from "@/lib/services/request.service"
 
 /** One-line summary of what a request asks for, and what approving it does. */
@@ -46,7 +47,7 @@ export function describeRequest(request: RequestRow): { summary: string; effect:
     case REQUEST_TYPE.CHANGE_TENANT:
       return {
         summary: `${who} → ${person} · ${house}`,
-        effect: `${person} (${request.person?.email}) becomes the new ${role} of ${house} and ${who} is removed from it. ${who}'s account is deactivated if they have no other house.`,
+        effect: `${person} (${request.person?.email}) becomes the new ${role} of ${house}${request.transferDate ? ` (ownership transferred on ${formatDate(request.transferDate)})` : ""} and ${who} is removed from it. ${who}'s account is deactivated if they have no other house.`,
       }
     case REQUEST_TYPE.OCCUPANCY_CHANGE: {
       const from = request.previousOccupancy ? OCCUPANCY_LABELS[request.previousOccupancy] : "Not set"
@@ -55,7 +56,7 @@ export function describeRequest(request: RequestRow): { summary: string; effect:
       return {
         summary: `${house} · ${from} → ${to}${tenant ? ` · tenant ${tenant}` : ""}`,
         effect: tenant
-          ? `Occupancy of ${house} becomes ${to} and ${tenant} (${request.person?.email}) is invited as its tenant (or the house is added to their tenant account).`
+          ? `Occupancy of ${house} becomes ${to} and ${tenant} (${request.person?.email}) is invited as its tenant${request.rentedFrom ? ` from ${formatDate(request.rentedFrom)}` : ""} (or the house is added to their tenant account).`
           : `Occupancy of ${house} becomes ${to}.`,
       }
     }

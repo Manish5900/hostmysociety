@@ -8,6 +8,7 @@ import {
   canRequestHouse,
   CHANGE_REQUEST_TYPES,
   OCCUPANCY,
+  OCCUPANCY_LABELS,
   formatHouse,
   HOUSE_REQUEST_TYPES,
   isRequestReviewer,
@@ -23,15 +24,18 @@ import {
 } from "@/lib/constants/requests"
 import { canHaveHouses, isHouseRole, UserRole } from "@/lib/constants/roles"
 import { connectDB } from "@/lib/db"
-import { findHouse, houseKey, payloadHouses, requestHouses, sameHouse, type HouseRef } from "@/lib/houses"
+import { formatDate, todayIso } from "@/lib/format"
+import { anyHouseFilter, exactSameHouse, findHouse, houseKey, payloadHouses, requestHouses, sameHouse, type HouseRef } from "@/lib/houses"
 import {
   addHouses,
   assertEmailFree,
   assertHouseFree,
-  assertHousesUnclaimed,
+  assertHousesAvailable,
   assertSocietyActive,
   deactivateMember,
   findAccountForHouse,
+  houseTakenMessage,
+  isHouseHolder,
   placeMember,
   removeHouse,
   type SocietyRef,
@@ -39,6 +43,7 @@ import {
 import { isObjectId } from "@/lib/society"
 import { onboardSocietyAdmin } from "@/lib/society-admin"
 import type {
+  EditRequestValues,
   HouseDetailsValues,
   ListRequestsQuery,
   PersonValues,
@@ -96,6 +101,10 @@ function toRequestItem(request: RequestDocument) {
     occupancy: (request.occupancy as Occupancy | undefined) ?? null,
     previousOccupancy: (request.previousOccupancy as Occupancy | undefined) ?? null,
     note: request.note ?? null,
+    /** Change owner: the day ownership was legally transferred. */
+    transferDate: request.transferDate?.toISOString() ?? null,
+    /** Occupancy change to Rented: the day the house is rented from. */
+    rentedFrom: request.rentedFrom?.toISOString() ?? null,
     /** Raised by the new resident through the society's join link / QR code. */
     selfRegistered: !!request.selfRegistered,
     rejectionReason: request.rejectionReason ?? null,
@@ -139,6 +148,64 @@ async function assertNoPendingSale(ownerId: UserDocument["_id"], house: HouseRef
   }
 }
 
+/** Pending requests that would give a house to a holder (owner, admin, committee member). */
+const HOLDER_REQUEST_TYPES = [
+  REQUEST_TYPE.ADD_OWNER,
+  REQUEST_TYPE.ADD_ADMIN,
+  REQUEST_TYPE.ADD_COMMITTEE_MEMBER,
+  REQUEST_TYPE.CHANGE_OWNER,
+  REQUEST_TYPE.HOUSE_ADD,
+  REQUEST_TYPE.HOUSE_CHANGE,
+]
+
+/**
+ * Throws if `role` holds houses and another pending request would already give one of these houses to a
+ * different holder (one owner per house). `exceptUser`: the member's own house requests don't count.
+ */
+async function assertNoPendingHolder(
+  societyId: unknown,
+  role: string,
+  houses: readonly HouseRef[],
+  { exceptUser, exceptRequestId, reveal = false }: { exceptUser?: unknown; exceptRequestId?: unknown; reveal?: boolean } = {}
+) {
+  if (!isHouseHolder(role) || !houses.length) return
+  await connectDB()
+  const pending = await Request.find({
+    society: String(societyId),
+    status: REQUEST_STATUS.PENDING,
+    type: { $in: HOLDER_REQUEST_TYPES },
+  }).select("type role user block houseNumber houses person")
+  const givesToHolder = (request: RequestDocument) => {
+    if (exceptRequestId && String(request._id) === String(exceptRequestId)) return false
+    if (request.type === REQUEST_TYPE.HOUSE_ADD || request.type === REQUEST_TYPE.HOUSE_CHANGE) {
+      // Their own house requests; older ones don't record the role.
+      if (exceptUser && String(request.user) === String(exceptUser)) return false
+      return !!request.role && isHouseHolder(request.role)
+    }
+    return true
+  }
+  houses.forEach((house, index) => {
+    const clash = pending.find((request) => givesToHolder(request) && requestHouses(request).some((item) => sameHouse(item, house)))
+    if (!clash) return
+    const label = formatHouse(house.block, house.houseNumber)
+    const who = clash.person?.firstName ? ` to ${fullName(clash.person as { firstName: string; lastName: string })}` : ""
+    throw new ApiError(
+      409,
+      reveal
+        ? `A request giving ${label}${who} is already waiting for approval. A house can have only one owner.`
+        : houseTakenMessage(label),
+      { [housePath(index)]: [reveal ? "Already requested for another member" : "Already registered"] }
+    )
+  })
+}
+
+/**
+ * A House change that only writes the same house differently ("02" → "2", "a" → "A"): allowed, unlike
+ * changing to another of the member's houses. `existing` is their house matching the new one.
+ */
+const isRetype = (existing: HouseRef | null | undefined, next: HouseRef, from?: HouseRef | null) =>
+  !!existing && !!from && sameHouse(existing, from) && !exactSameHouse(existing, next)
+
 /** Requests about this house, whether it's their only house or one of several (`houses`). */
 const anyRequestHouse = (house: HouseRef) => ({
   $or: [houseFields(house), { houses: { $elemMatch: houseFields(house) } }],
@@ -159,9 +226,18 @@ export async function getMyHouses(user: UserDocument) {
   await connectDB()
   const notApproved = { user: user._id, status: { $ne: REQUEST_STATUS.APPROVED } }
   const isOwner = user.role === UserRole.Owner
+  // Owners, admins and committee members set who lives in their houses (and see their tenants).
+  const holdsHouses = isHouseHolder(user.role)
+  const ownHouses = user.houses.map((house) => ({ block: house.block ?? "", houseNumber: house.houseNumber }))
+  const tenants =
+    holdsHouses && ownHouses.length
+      ? await User.find({ society: user.society, role: UserRole.Tenant, isActive: true, ...anyHouseFilter(ownHouses) })
+          .select("firstName lastName email houses lastLoginAt")
+          .sort({ firstName: 1 })
+      : []
   const [houseRequests, occupancyRequests, changeOwnerRequests] = await Promise.all([
     Request.find({ ...notApproved, type: { $in: HOUSE_REQUEST_TYPES } }).sort({ createdAt: -1 }).limit(20),
-    isOwner ? Request.find({ ...notApproved, type: REQUEST_TYPE.OCCUPANCY_CHANGE }).sort({ createdAt: -1 }).limit(50) : [],
+    holdsHouses ? Request.find({ ...notApproved, type: REQUEST_TYPE.OCCUPANCY_CHANGE }).sort({ createdAt: -1 }).limit(50) : [],
     // Handing a house to a new owner (raised by them, or by the admin / committee about them).
     isOwner ? Request.find({ ...notApproved, type: REQUEST_TYPE.CHANGE_OWNER }).sort({ createdAt: -1 }).limit(50) : [],
   ])
@@ -181,6 +257,18 @@ export async function getMyHouses(user: UserDocument) {
       const sale = changeOwnerRequests.find((request) => sameHouse(request, house))
       return {
         ...house,
+        /** Tenants living in this house, with the day each rents it from. */
+        tenants: tenants
+          .map((tenant) => ({ tenant, rented: findHouse(tenant.houses, house) }))
+          .filter(({ rented }) => !!rented)
+          .map(({ tenant, rented }) => ({
+            id: tenant._id.toString(),
+            fullName: tenant.fullName,
+            email: tenant.email,
+            rentedFrom: rented!.rentedFrom?.toISOString() ?? null,
+            /** Hasn't signed in yet (invitation pending). */
+            invited: !tenant.lastLoginAt,
+          })),
         occupancyRequest: latest ? toRequestItem(latest) : null,
         /** Latest open or rejected Change owner request for this house (pending: actions are locked). */
         changeOwnerRequest: sale ? toRequestItem(sale) : null,
@@ -195,6 +283,7 @@ export async function getMyHouses(user: UserDocument) {
         houseNumber: sold.houseNumber,
         soldAt: sold.soldAt.toISOString(),
         soldTo: sold.soldTo || null,
+        transferredOn: sold.transferredOn?.toISOString() ?? null,
       })),
     blocks: await getSocietyBlocks(user.society),
   }
@@ -226,20 +315,23 @@ export async function submitHouseRequest(user: UserDocument, values: HouseDetail
   if (!user.society) throw new ApiError(409, "You aren't linked to a society yet")
   const houses = payloadHouses(values)
   await assertValidBlocks(user.society, houses)
-  houses.forEach((house, index) => {
-    if (findHouse(user.houses, house)) {
-      throw new ApiError(409, `${formatHouse(house.block, house.houseNumber)} is already one of your verified houses`, {
-        [housePath(index)]: ["Already verified"],
-      })
-    }
-  })
   if (from && !findHouse(user.houses, from)) throw new ApiError(404, "That house isn't one of your verified houses")
+  houses.forEach((house, index) => {
+    const existing = findHouse(user.houses, house)
+    if (!existing || isRetype(existing, house, from)) return
+    throw new ApiError(409, `${formatHouse(house.block, house.houseNumber)} is already one of your verified houses`, {
+      [housePath(index)]: ["Already verified"],
+    })
+  })
   if (from) await assertNoPendingSale(user._id, from)
 
   const type = from ? REQUEST_TYPE.HOUSE_CHANGE : REQUEST_TYPE.HOUSE_ADD
   assertCanRaise(user.role as UserRole, type)
-  // Admins' own houses apply without review, so make sure nobody else already has them.
-  if (actsDirectly(user.role)) await assertHousesUnclaimed(user.society, houses, user._id)
+  // One owner per house: owners, admins and committee members can't take a house someone else holds.
+  // Only admins and committee members (who see all members anyway) are told who has the house.
+  const reveal = isRequestReviewer(user.role)
+  await assertHousesAvailable(user.society, user.role, houses, [user._id], { reveal })
+  await assertNoPendingHolder(user.society, user.role, houses, { exceptUser: user._id, reveal })
 
   await connectDB()
   const pending = { user: user._id, type: { $in: HOUSE_REQUEST_TYPES }, status: REQUEST_STATUS.PENDING }
@@ -259,6 +351,8 @@ export async function submitHouseRequest(user: UserDocument, values: HouseDetail
     society: user.society,
     requestedBy: user._id,
     user: user._id,
+    // Recorded so a pending house request counts towards "one owner per house".
+    role: user.role,
     ...requestHouseFields(houses),
     fromBlock: from?.block || undefined,
     fromHouseNumber: from?.houseNumber,
@@ -276,8 +370,13 @@ export async function submitHouseRequest(user: UserDocument, values: HouseDetail
 // ---------------------------------------------------------------- adding members
 
 /** Throws if a pending request already invites this email (to any of these houses, when given). */
-async function assertNoPendingInvite(email: string, houses: readonly HouseRef[] = []) {
-  const base = { status: REQUEST_STATUS.PENDING, "person.email": email.toLowerCase() }
+async function assertNoPendingInvite(email: string, houses: readonly HouseRef[] = [], exceptRequestId?: unknown) {
+  const base = {
+    status: REQUEST_STATUS.PENDING,
+    "person.email": email.toLowerCase(),
+    // When editing a request, it doesn't clash with itself.
+    ...(exceptRequestId ? { _id: { $ne: exceptRequestId } } : {}),
+  }
   if (!houses.length) {
     if (await Request.exists(base)) {
       throw new ApiError(409, `A request to add ${email} is already waiting for approval`, { email: ["Already requested"] })
@@ -303,6 +402,12 @@ async function assertCanPlace(society: SocietyRef, email: string, role: UserRole
   if (existing) houses.forEach((house) => assertHouseFree(existing, house))
 }
 
+/** Id of the account with this email, if any (a promoted / existing member keeps their own houses). */
+async function accountIdByEmail(email: string) {
+  await connectDB()
+  return (await User.findOne({ email: email.toLowerCase() }).select("_id"))?._id
+}
+
 /**
  * Records an Add … request. For committee members and owners it's applied only once approved; super admin
  * and admin adds are applied straight away and logged. An owner or tenant who already has an account in the
@@ -323,6 +428,9 @@ export async function createAddRequest(
   // Admin onboarding does its own checks (it may promote a member of the same society).
   if (type !== REQUEST_TYPE.ADD_ADMIN) await assertCanPlace(society, values.email, values.role, houses)
   await assertNoPendingInvite(values.email, houses)
+  const reveal = isRequestReviewer(actorRole(actor))
+  await assertHousesAvailable(String(society._id), values.role, houses, [await accountIdByEmail(values.email)], { reveal })
+  await assertNoPendingHolder(society._id, values.role, houses, { reveal })
   const request = await Request.create({
     type,
     society: String(society._id),
@@ -353,6 +461,8 @@ export async function createSelfJoinRequest(
   await assertValidBlocks(society._id, houses)
   await assertCanPlace(society, values.email, values.role, houses)
   await assertNoPendingInvite(values.email, houses)
+  await assertHousesAvailable(String(society._id), values.role, houses)
+  await assertNoPendingHolder(society._id, values.role, houses)
   const name = fullName(values)
   return Request.create({
     type,
@@ -405,12 +515,20 @@ export async function raiseRequest(actor: Actor, society: SocietyRef, values: Ra
   await connectDB()
 
   // Owners may leave out `memberId` for their own house's occupancy; committee/admin always name the owner.
-  const targetId = values.memberId ?? (role === UserRole.Owner ? actor.user?._id.toString() : undefined)
+  // Owners may leave out `memberId` for their own houses; admins and committee members too for their own occupancy.
+  const ownOccupancy = values.type === REQUEST_TYPE.OCCUPANCY_CHANGE && isHouseHolder(role)
+  const targetId =
+    values.memberId ?? (role === UserRole.Owner || ownOccupancy ? actor.user?._id.toString() : undefined)
   if (!targetId) throw new ApiError(400, "Validation failed", { memberId: ["Select a member"] })
   const target = await User.findOne({ _id: targetId, society: societyId, isActive: true })
   if (!target) throw new ApiError(404, "Member not found")
   const expected = targetRole(values.type)
-  if (target.role !== expected) {
+  // Occupancy belongs to whoever holds the house: an owner, or an admin / committee member living in it.
+  // Occupancy and changing the owner apply to whoever holds the house: an owner, or an admin / committee
+  // member living in it. Tenant changes and removals keep to the exact role.
+  const holderType = values.type === REQUEST_TYPE.OCCUPANCY_CHANGE || values.type === REQUEST_TYPE.CHANGE_OWNER
+  const roleMatches = holderType ? isHouseHolder(target.role) : target.role === expected
+  if (!roleMatches) {
     throw new ApiError(400, `${target.fullName} isn't ${expected === UserRole.Owner ? "an owner" : "a tenant"}`)
   }
   const house = pickHouse(target, values.house)
@@ -434,10 +552,26 @@ export async function raiseRequest(actor: Actor, society: SocietyRef, values: Ra
     const where = house ? ` and ${formatHouse(house.block, house.houseNumber)}` : ""
     throw new ApiError(409, `A request about ${target.fullName}${where} is already waiting for approval`)
   }
+  // Change owner: when ownership was legally transferred (a day that has already come).
+  let transferDate: Date | undefined
+  if (values.type === REQUEST_TYPE.CHANGE_OWNER) {
+    if (!values.transferDate) {
+      throw new ApiError(400, "Validation failed", { transferDate: ["Pick the date ownership was transferred"] })
+    }
+    if (values.transferDate > todayIso()) {
+      throw new ApiError(400, "Validation failed", { transferDate: ["Can't be in the future"] })
+    }
+    transferDate = new Date(`${values.transferDate}T00:00:00+05:30`)
+  }
   if ("person" in values) {
     const handed = house ? [{ block: house.block ?? "", houseNumber: house.houseNumber }] : []
-    await assertCanPlace(society, values.person.email, target.role as UserRole, handed)
+    // The new person joins as an owner (change owner) or tenant, whatever the current holder's role.
+    await assertCanPlace(society, values.person.email, expected, handed)
     await assertNoPendingInvite(values.person.email, handed)
+    // The house goes from the current owner to the new one, so only someone else holding it counts.
+    const reveal = isRequestReviewer(role)
+    await assertHousesAvailable(societyId, target.role, handed, [target._id], { reveal })
+    await assertNoPendingHolder(societyId, target.role, handed, { reveal })
   }
 
   const request = await Request.create({
@@ -449,6 +583,7 @@ export async function raiseRequest(actor: Actor, society: SocietyRef, values: Ra
     block: house?.block || undefined,
     houseNumber: house?.houseNumber,
     person: "person" in values ? values.person : undefined,
+    transferDate,
     note: values.note || undefined,
     history: [logEntry(actor, REQUEST_LOG_ACTION.CREATED, values.note)],
   })
@@ -477,6 +612,10 @@ async function raiseOccupancyChange(
     throw new ApiError(400, "Validation failed", { tenant: ["Enter the tenant's name and email"] })
   }
   const tenant = rented ? values.tenant : undefined
+  if (rented && !values.rentedFrom) {
+    throw new ApiError(400, "Validation failed", { rentedFrom: ["Pick the date it's rented from"] })
+  }
+  const rentedFrom = rented ? new Date(`${values.rentedFrom}T00:00:00+05:30`) : undefined
   const existing = await Request.findOne({
     user: owner._id,
     type: REQUEST_TYPE.OCCUPANCY_CHANGE,
@@ -496,6 +635,7 @@ async function raiseOccupancyChange(
     occupancy: values.occupancy,
     role: tenant ? UserRole.Tenant : undefined,
     person: tenant,
+    rentedFrom,
     note: values.note || undefined,
   }
   const isNew = !existing
@@ -514,7 +654,14 @@ async function raiseOccupancyChange(
       history: [logEntry(actor, REQUEST_LOG_ACTION.CREATED, values.note)],
     })
   }
-  if (!actsDirectly(actorRole(actor))) return { request, applied: false }
+  // Setting your own house's occupancy for the first time to Owner-occupied or Vacant needs no approval
+  // (nothing to verify, nobody is invited). Rented, and changing an occupancy already set, still do.
+  const firstSelfSetup =
+    !!actor.user &&
+    String(actor.user._id) === String(owner._id) &&
+    !house.occupancy &&
+    (values.occupancy === OCCUPANCY.OWNER_OCCUPIED || values.occupancy === OCCUPANCY.VACANT)
+  if (!actsDirectly(actorRole(actor)) && !firstSelfSetup) return { request, applied: false }
   const { emailSent } = await applyDirect(request, actor, society, isNew)
   return { request, applied: true, emailSent }
 }
@@ -535,24 +682,35 @@ async function approve(request: RequestDocument, actor: Actor, societyRef?: Soci
   const house: HouseRef | null = request.houseNumber ? { block: request.block, houseNumber: request.houseNumber } : null
 
   switch (request.type) {
-    case REQUEST_TYPE.HOUSE_ADD:
-      await addHouses(needsTarget(), requestHouses(request))
+    case REQUEST_TYPE.HOUSE_ADD: {
+      const user = needsTarget()
+      // One owner per house: re-checked here, someone may have got the house while this waited.
+      await assertHousesAvailable(String(society._id), user.role, requestHouses(request), [user._id], { reveal: true })
+      await addHouses(user, requestHouses(request))
       break
+    }
     case REQUEST_TYPE.HOUSE_CHANGE: {
       const user = needsTarget()
-      assertHouseFree(user, house!)
       // Requests from before members had several houses have no `from`: they replace the only house.
       const from = request.fromHouseNumber
         ? findHouse(user.houses, { block: request.fromBlock, houseNumber: request.fromHouseNumber })
         : user.houses.length === 1
           ? user.houses[0]
           : undefined
+      // Re-writing the same house ("02" → "2") is fine; changing to another house they have isn't.
+      if (!isRetype(findHouse(user.houses, house!), house!, from)) assertHouseFree(user, house!)
+      await assertHousesAvailable(String(society._id), user.role, [house!], [user._id], { reveal: true })
+      const retyped = !!from && sameHouse(from, house!)
       if (!from) {
         await addHouses(user, [house!])
         break
       }
-      // A different house: who lives there is set again separately.
-      from.set({ block: house!.block || undefined, houseNumber: house!.houseNumber, occupancy: undefined })
+      // A different house: who lives there is set again separately. The same house re-written keeps it.
+      from.set({
+        block: house!.block || undefined,
+        houseNumber: house!.houseNumber,
+        occupancy: retyped ? from.occupancy : undefined,
+      })
       await user.save()
       break
     }
@@ -563,9 +721,16 @@ async function approve(request: RequestDocument, actor: Actor, societyRef?: Soci
       // Rented with a tenant named: invite them to the house first (so a failure changes nothing).
       if (request.person?.email) {
         assertSocietyActive(society)
-        const tenantHouse = { block: owned.block ?? "", houseNumber: owned.houseNumber }
+        const tenantHouse = { block: owned.block ?? "", houseNumber: owned.houseNumber, rentedFrom: request.rentedFrom }
         const existing = await findAccountForHouse(society, request.person.email, UserRole.Tenant)
-        if (!existing || !findHouse(existing.houses, tenantHouse)) {
+        const rentedHouse = existing ? findHouse(existing.houses, tenantHouse) : undefined
+        if (existing && rentedHouse) {
+          // Already rents it: just record since when.
+          if (request.rentedFrom) {
+            rentedHouse.set({ rentedFrom: request.rentedFrom })
+            await existing.save()
+          }
+        } else {
           const result = await placeMember(society, {
             firstName: request.person.firstName!,
             lastName: request.person.lastName!,
@@ -588,6 +753,13 @@ async function approve(request: RequestDocument, actor: Actor, societyRef?: Soci
     case REQUEST_TYPE.ADD_OTHER:
     case REQUEST_TYPE.ADD_COMMITTEE_MEMBER: {
       assertSocietyActive(society)
+      await assertHousesAvailable(
+        String(society._id),
+        request.role as UserRole,
+        requestHouses(request),
+        [await accountIdByEmail(request.person!.email!)],
+        { reveal: true }
+      )
       // An owner/tenant already in the society gets the houses added; anyone else one new account
       // with all of them and a single invitation email.
       const result = await placeMember(society, {
@@ -604,6 +776,14 @@ async function approve(request: RequestDocument, actor: Actor, societyRef?: Soci
       break
     }
     case REQUEST_TYPE.ADD_ADMIN: {
+      // A promoted member keeps houses they already hold; nobody else may hold the new ones.
+      await assertHousesAvailable(
+        String(society._id),
+        UserRole.Admin,
+        requestHouses(request),
+        [await accountIdByEmail(request.person!.email!)],
+        { reveal: true }
+      )
       // Same onboarding as the society page: admin limit, admin email, promotes a member of the same society.
       const result = await onboardSocietyAdmin(society, {
         firstName: request.person!.firstName!,
@@ -632,21 +812,26 @@ async function approve(request: RequestDocument, actor: Actor, societyRef?: Soci
       assertSocietyActive(society)
       const oldHouse = house ? findHouse(old.houses, house) : undefined
       if (house && !oldHouse) throw new ApiError(409, `${old.fullName} no longer has this house`)
-      // The new person takes over the house (keeping its occupancy); the old one loses it.
+      // The house leaves the old owner; nobody else may hold it.
+      if (house) await assertHousesAvailable(String(society._id), old.role, [house], [old._id], { reveal: true })
+      // The new person takes over the house as owner (change owner) or tenant, keeping its occupancy;
+      // the old holder loses it. An admin / committee member handing over their house stays staff.
+      const isOwnerChange = request.type === REQUEST_TYPE.CHANGE_OWNER
       const result = await placeMember(society, {
         firstName: request.person!.firstName!,
         lastName: request.person!.lastName!,
         email: request.person!.email!,
-        role: old.role as UserRole,
+        role: isOwnerChange ? UserRole.Owner : UserRole.Tenant,
         houses: house
-          ? [{ ...house, occupancy: old.role === UserRole.Owner ? (oldHouse?.occupancy as Occupancy | undefined) : undefined }]
+          ? [{ ...house, occupancy: isOwnerChange ? (oldHouse?.occupancy as Occupancy | undefined) : undefined }]
           : [],
         invitedBy: request.requestedBy,
       })
-      // A sold house stays on the old owner's profile ("Sold out") while they own other houses here.
-      const soldTo = old.role === UserRole.Owner ? fullName(request.person as { firstName: string; lastName: string }) : undefined
-      if (house) await removeHouse(old, house, { soldTo })
-      else await deactivateMember(old)
+      // A sold house stays on the old holder's profile ("Sold out") while they keep other houses here.
+      const soldTo = isOwnerChange ? fullName(request.person as { firstName: string; lastName: string }) : undefined
+      const staff = old.role === UserRole.Admin || old.role === UserRole.CommitteeMember
+      if (house) await removeHouse(old, house, { soldTo, transferredOn: request.transferDate, keepAccount: staff })
+      else if (!staff) await deactivateMember(old)
       emailSent = result.emailSent
       break
     }
@@ -759,7 +944,7 @@ export async function listRequests(
     query
       .populate<{ user: PopulatedUser | null }>("user", userFields)
       .populate<{ requestedBy: PopulatedUser | null }>("requestedBy", "firstName lastName email role")
-      .populate<{ society: { _id: unknown; name: string } | null }>("society", "name"),
+      .populate<{ society: { _id: unknown; name: string; blocks?: { name?: string | null }[] } | null }>("society", "name blocks"),
     Request.countDocuments(filter),
   ])
   const requests = order ? order.map((id) => found.find((request) => String(request._id) === id)!).filter(Boolean) : found
@@ -779,14 +964,234 @@ export async function listRequests(
       requestedBy: request.requestedBy
         ? { id: String(request.requestedBy._id), fullName: fullName(request.requestedBy), role: request.requestedBy.role as UserRole }
         : null,
-      society: request.society && { id: String(request.society._id), name: request.society.name },
+      society: request.society && {
+        id: String(request.society._id),
+        name: request.society.name,
+        /** Named blocks, for editing the request's houses. */
+        blocks: (request.society.blocks ?? []).map((block) => block.name).filter((name): name is string => !!name),
+      },
       canReview: reviewer && request.status === REQUEST_STATUS.PENDING && !isOwnRequest(ids, actor),
+      /** The requester or a reviewer may edit it while it's pending. */
+      canEdit: canEditRequest({ status: request.status, requestedBy: ids.requestedBy, society: request.society?._id }, actor),
     }
   })
   return { data, page, limit, total }
 }
 
 export type RequestRow = Awaited<ReturnType<typeof listRequests>>["data"][number]
+
+// ---------------------------------------------------------------- editing a pending request
+
+/** The requester, and reviewers (super admin; admins / committee members of the society) may edit a pending request. */
+function canEditRequest(request: { status?: string | null; requestedBy?: unknown; society?: unknown }, actor: Actor) {
+  if (request.status !== REQUEST_STATUS.PENDING) return false
+  if (actor.kind === "super-admin") return true
+  const { role, society, _id } = actor.user
+  if (isRequestReviewer(role) && String(society) === String(request.society)) return true
+  return !!request.requestedBy && String(request.requestedBy) === String(_id)
+}
+
+const personLabel = (person?: { firstName?: string | null; lastName?: string | null; email?: string | null } | null) =>
+  person?.email ? `${`${person.firstName ?? ""} ${person.lastName ?? ""}`.trim()} <${person.email}>` : "none"
+const housesLabel = (houses: readonly HouseRef[]) =>
+  houses.map((house) => formatHouse(house.block, house.houseNumber)).join(", ") || "none"
+// Exact: re-writing a house ("02" → "2") counts as a change worth saving.
+const sameHouses = (a: readonly HouseRef[], b: readonly HouseRef[]) =>
+  a.length === b.length && a.every((house) => b.some((other) => exactSameHouse(house, other)))
+const samePerson = (a?: PersonValues | null, b?: { firstName?: string | null; lastName?: string | null; email?: string | null } | null) =>
+  !!a && !!b && a.firstName === b.firstName && a.lastName === b.lastName && a.email.toLowerCase() === (b.email ?? "").toLowerCase()
+const dayOf = (date?: Date | null) => (date ? date.toISOString().slice(0, 10) : "")
+
+/**
+ * Edits a pending request. The fields depend on its type (houses, person, transfer date, occupancy / tenant,
+ * note) and go through the same checks as when it was raised. The change is logged ("Edited") with who,
+ * when and what changed.
+ */
+export async function editRequest(actor: Actor, requestId: string, values: EditRequestValues) {
+  await connectDB()
+  const request = isObjectId(requestId) ? await Request.findOne({ _id: requestId, ...visibleRequestsFilter(actor) }) : null
+  if (!request) throw new ApiError(404, "Request not found")
+  if (request.status !== REQUEST_STATUS.PENDING) throw new ApiError(409, "Only pending requests can be edited")
+  if (!canEditRequest(request, actor)) throw new ApiError(403, "You can't edit this request")
+  const society = await Society.findById(request.society)
+  if (!society) throw new ApiError(404, "Society not found")
+  assertSocietyActive(society)
+
+  const role = actorRole(actor)
+  const reveal = isRequestReviewer(role)
+  const societyId = String(society._id)
+  const changes: string[] = []
+  const type = request.type as RequestType
+  const needHouses = () => {
+    if (!values.houseNumber) throw new ApiError(400, "Validation failed", { houseNumber: ["House number is required"] })
+    return payloadHouses(values)
+  }
+  const updatePerson = (person: PersonValues | undefined, label: string) => {
+    if (!person) throw new ApiError(400, "Validation failed", { "person.email": ["Enter the name and email"] })
+    if (!samePerson(person, request.person)) {
+      changes.push(`${label}: ${personLabel(request.person)} → ${personLabel(person)}`)
+      request.set({ person })
+    }
+    return person
+  }
+
+  switch (type) {
+    case REQUEST_TYPE.HOUSE_ADD:
+    case REQUEST_TYPE.HOUSE_CHANGE: {
+      const houses = needHouses()
+      if (type === REQUEST_TYPE.HOUSE_CHANGE && houses.length > 1) {
+        throw new ApiError(400, "Validation failed", { moreHouses: ["Change one house at a time"] })
+      }
+      const user = await User.findById(request.user)
+      if (!user) throw new ApiError(404, "The member no longer exists")
+      await assertValidBlocks(societyId, houses)
+      const from = request.fromHouseNumber ? { block: request.fromBlock ?? "", houseNumber: request.fromHouseNumber } : null
+      houses.forEach((house, index) => {
+        const existing = findHouse(user.houses, house)
+        if (existing && !isRetype(existing, house, from)) {
+          throw new ApiError(409, `${formatHouse(house.block, house.houseNumber)} is already one of ${user.fullName}'s verified houses`, {
+            [housePath(index)]: ["Already verified"],
+          })
+        }
+      })
+      for (const [index, house] of houses.entries()) {
+        const duplicate = await Request.exists({
+          _id: { $ne: request._id },
+          user: user._id,
+          type: { $in: HOUSE_REQUEST_TYPES },
+          status: REQUEST_STATUS.PENDING,
+          ...anyRequestHouse(house),
+        })
+        if (duplicate) {
+          throw new ApiError(409, `A request for ${formatHouse(house.block, house.houseNumber)} is already waiting for approval`, {
+            [housePath(index)]: ["Already requested"],
+          })
+        }
+      }
+      await assertHousesAvailable(societyId, user.role, houses, [user._id], { reveal })
+      await assertNoPendingHolder(societyId, user.role, houses, { exceptUser: user._id, exceptRequestId: request._id, reveal })
+      const before = requestHouses(request)
+      if (!sameHouses(before, houses)) {
+        changes.push(`House: ${housesLabel(before)} → ${housesLabel(houses)}`)
+        request.set(requestHouseFields(houses))
+      }
+      break
+    }
+
+    case REQUEST_TYPE.ADD_OWNER:
+    case REQUEST_TYPE.ADD_TENANT:
+    case REQUEST_TYPE.ADD_SECURITY:
+    case REQUEST_TYPE.ADD_OTHER:
+    case REQUEST_TYPE.ADD_COMMITTEE_MEMBER:
+    case REQUEST_TYPE.ADD_ADMIN: {
+      const memberRole = request.role as UserRole
+      const person = updatePerson(values.person, "Person")
+      let houses = canHaveHouses(memberRole) && values.houseNumber ? payloadHouses(values) : []
+      if (isHouseRole(memberRole) && !houses.length) {
+        throw new ApiError(400, "Validation failed", { houseNumber: ["House number is required"] })
+      }
+      // An owner's tenant only gets the owner's own houses.
+      if (role === UserRole.Owner && actor.user) {
+        const own = actor.user.houses
+        houses = houses.map((house, index) => {
+          const found = findHouse(own, house)
+          if (!found) throw new ApiError(400, "Validation failed", { [housePath(index)]: ["Not one of your houses"] })
+          return { block: found.block ?? "", houseNumber: found.houseNumber }
+        })
+      }
+      if (houses.length) await assertValidBlocks(societyId, houses)
+      if (type !== REQUEST_TYPE.ADD_ADMIN) await assertCanPlace(society, person.email, memberRole, houses)
+      await assertNoPendingInvite(person.email, houses, request._id)
+      await assertHousesAvailable(societyId, memberRole, houses, [await accountIdByEmail(person.email)], { reveal })
+      await assertNoPendingHolder(societyId, memberRole, houses, { exceptRequestId: request._id, reveal })
+      const before = requestHouses(request)
+      if (!sameHouses(before, houses)) {
+        changes.push(`House: ${housesLabel(before)} → ${housesLabel(houses)}`)
+        request.set(requestHouseFields(houses))
+      }
+      break
+    }
+
+    case REQUEST_TYPE.CHANGE_OWNER:
+    case REQUEST_TYPE.CHANGE_TENANT: {
+      const target = await User.findById(request.user)
+      if (!target) throw new ApiError(404, "The member no longer exists")
+      const person = updatePerson(values.person, type === REQUEST_TYPE.CHANGE_OWNER ? "New owner" : "New tenant")
+      const handed = requestHouses(request)
+      const newRole = type === REQUEST_TYPE.CHANGE_OWNER ? UserRole.Owner : UserRole.Tenant
+      await assertCanPlace(society, person.email, newRole, handed)
+      await assertNoPendingInvite(person.email, handed, request._id)
+      await assertHousesAvailable(societyId, target.role, handed, [target._id], { reveal })
+      await assertNoPendingHolder(societyId, target.role, handed, { exceptRequestId: request._id, reveal })
+      if (type === REQUEST_TYPE.CHANGE_OWNER) {
+        if (!values.transferDate) {
+          throw new ApiError(400, "Validation failed", { transferDate: ["Pick the date ownership was transferred"] })
+        }
+        if (values.transferDate > todayIso()) throw new ApiError(400, "Validation failed", { transferDate: ["Can't be in the future"] })
+        const next = new Date(`${values.transferDate}T00:00:00+05:30`)
+        if (dayOf(request.transferDate) !== dayOf(next)) {
+          changes.push(
+            `Transfer date: ${request.transferDate ? formatDate(request.transferDate) : "none"} → ${formatDate(next)}`
+          )
+          request.set({ transferDate: next })
+        }
+      }
+      break
+    }
+
+    case REQUEST_TYPE.OCCUPANCY_CHANGE: {
+      if (!values.occupancy) throw new ApiError(400, "Validation failed", { occupancy: ["Select an occupancy"] })
+      const owner = await User.findById(request.user)
+      const house = owner ? findHouse(owner.houses, { block: request.block, houseNumber: request.houseNumber }) : undefined
+      if (!owner || !house) throw new ApiError(409, "The member no longer has this house")
+      if (house.occupancy === values.occupancy) {
+        throw new ApiError(409, "This is already the house occupancy", { occupancy: ["Already set"] })
+      }
+      if (values.occupancy !== request.occupancy) {
+        const label = (value?: string | null) => (value ? OCCUPANCY_LABELS[value as Occupancy] : "none")
+        changes.push(`Occupancy: ${label(request.occupancy)} → ${label(values.occupancy)}`)
+        request.set({ occupancy: values.occupancy })
+      }
+      // Rented names the tenant to invite; any other occupancy has none.
+      if (values.occupancy === OCCUPANCY.RENTED) {
+        if (!values.tenant) throw new ApiError(400, "Validation failed", { tenant: ["Enter the tenant's name and email"] })
+        await findAccountForHouse(society, values.tenant.email, UserRole.Tenant)
+        await assertNoPendingInvite(values.tenant.email, [{ block: house.block ?? "", houseNumber: house.houseNumber }], request._id)
+        if (!samePerson(values.tenant, request.person)) {
+          changes.push(`Tenant: ${personLabel(request.person)} → ${personLabel(values.tenant)}`)
+          request.set({ person: values.tenant, role: UserRole.Tenant })
+        }
+        if (!values.rentedFrom) throw new ApiError(400, "Validation failed", { rentedFrom: ["Pick the date it's rented from"] })
+        const from = new Date(`${values.rentedFrom}T00:00:00+05:30`)
+        if (dayOf(request.rentedFrom) !== dayOf(from)) {
+          changes.push(`Rented from: ${request.rentedFrom ? formatDate(request.rentedFrom) : "none"} → ${formatDate(from)}`)
+          request.set({ rentedFrom: from })
+        }
+      } else if (request.person?.email) {
+        changes.push(`Tenant: ${personLabel(request.person)} → none`)
+        request.set({ person: undefined, role: undefined, rentedFrom: undefined })
+      }
+      break
+    }
+
+    case REQUEST_TYPE.REMOVE_OWNER:
+    case REQUEST_TYPE.REMOVE_TENANT:
+      // Only the note can change.
+      break
+  }
+
+  if ((values.note || "") !== (request.note ?? "")) {
+    changes.push(values.note ? `Note: “${values.note}”` : "Note removed")
+    request.set({ note: values.note || undefined })
+  }
+  if (!changes.length) throw new ApiError(409, "Nothing was changed")
+
+  // History reasons are capped at 200 characters.
+  const summary = changes.join("; ")
+  request.history.push(logEntry(actor, REQUEST_LOG_ACTION.EDITED, summary.length > 200 ? `${summary.slice(0, 197)}…` : summary))
+  await request.save()
+  return { request, changes }
+}
 
 /** Approves (applies) or rejects a pending request. */
 export async function reviewRequest(actor: Actor, requestId: string, { action, reason }: ReviewRequestValues) {

@@ -20,6 +20,8 @@ export const REQUEST_LOG_ACTION = {
   CREATED: "created",
   /** The requester changed their open request (e.g. a different house number). */
   UPDATED: "updated",
+  /** The requester or a reviewer edited the pending request; `reason` lists what changed. */
+  EDITED: "edited",
   APPROVED: "approved",
   REJECTED: "rejected",
 } as const
@@ -29,6 +31,7 @@ export type RequestLogAction = (typeof REQUEST_LOG_ACTION)[keyof typeof REQUEST_
 export const REQUEST_LOG_ACTION_LABELS: Record<RequestLogAction, string> = {
   created: "Requested",
   updated: "Request updated",
+  edited: "Edited",
   approved: "Approved",
   rejected: "Rejected",
 }

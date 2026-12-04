@@ -53,6 +53,10 @@ const requestSchema = new mongoose.Schema(
       default: undefined,
       _id: false,
     },
+    /** Occupancy change to Rented: the day the house is rented to the tenant from. */
+    rentedFrom: { type: Date },
+    /** Change owner: the day ownership was legally transferred (entered by whoever raises it). */
+    transferDate: { type: Date },
     /** Occupancy change: from and to. */
     previousOccupancy: { type: String, enum: Object.values(OCCUPANCY) },
     occupancy: { type: String, enum: Object.values(OCCUPANCY) },

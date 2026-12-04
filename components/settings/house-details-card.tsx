@@ -3,7 +3,7 @@
 import { useState } from "react"
 import { useFieldArray, useForm, type Path } from "react-hook-form"
 import { zodResolver } from "@hookform/resolvers/zod"
-import { HomeIcon, Loader2Icon, PencilIcon, PlusIcon, RepeatIcon, Trash2Icon, UsersRoundIcon } from "lucide-react"
+import { HomeIcon, Loader2Icon, PencilIcon, PlusIcon, RepeatIcon, Trash2Icon, UserRoundIcon, UsersRoundIcon } from "lucide-react"
 import { toast } from "sonner"
 import { FormField } from "@/components/auth/form-field"
 import { ChangeMemberDialog } from "@/components/dashboard/members/member-change-dialogs"
@@ -28,7 +28,7 @@ import { useMyHouses, useRequestHouse } from "@/hooks/api/useRequests"
 import { ApiClientError } from "@/lib/api-client"
 import { actorLabel, formatHouse, OCCUPANCY_LABELS, REQUEST_STATUS, REQUEST_TYPE, type RequestStatus } from "@/lib/constants/requests"
 import { UserRole } from "@/lib/constants/roles"
-import { formatDateTime, timeAgo } from "@/lib/format"
+import { formatDate, formatDateTime, timeAgo } from "@/lib/format"
 import { houseKey, type HouseRef } from "@/lib/houses"
 import type { MyHouseItem, RequestItem } from "@/lib/services/request.service"
 import {
@@ -49,12 +49,15 @@ export function HouseDetailsCard({
   linkedToSociety,
   applyDirectly = false,
   owner,
+  canSetOccupancy = false,
 }: {
   linkedToSociety: boolean
   /** Super admin / admin: their own houses are saved straight away (no approval). */
   applyDirectly?: boolean
-  /** Set for owners: they can change each house's occupancy and hand a house to a new owner. */
+  /** Set for owners: they can hand a house to a new owner. */
   owner?: { id: string; fullName: string }
+  /** Owners, admins and committee members: they set who lives in each of their houses. */
+  canSetOccupancy?: boolean
 }) {
   const { myHouses, isLoading } = useMyHouses()
   // Bumped on every open so dialogs start from the latest values.
@@ -72,7 +75,7 @@ export function HouseDetailsCard({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>House details</CardTitle>
+        <CardTitle>House(s) details</CardTitle>
         <CardDescription>
           {applyDirectly
             ? "Your houses in the society. As an admin, new houses and changes are saved straight away."
@@ -123,9 +126,11 @@ export function HouseDetailsCard({
                       )
                     }
                   />
+                  {canSetOccupancy && (
+                    <OccupancyRow house={house} locked={selling} onChange={() => open(setOccupancyOf, house)} />
+                  )}
                   {owner && (
                     <>
-                      <OccupancyRow house={house} locked={selling} onChange={() => open(setOccupancyOf, house)} />
                       {sale && selling ? (
                         <div className="space-y-1 border-t pt-3 text-sm">
                           <p>
@@ -136,6 +141,7 @@ export function HouseDetailsCard({
                             {sale.person && <span className="text-muted-foreground"> · {sale.person.email}</span>}
                           </p>
                           <p className="text-muted-foreground">
+                            {sale.transferDate && <>Ownership transferred on {formatDate(sale.transferDate)}. </>}
                             Requested {formatDateTime(sale.createdAt)} ({timeAgo(sale.createdAt)}). Waiting for the admin or
                             committee; this house can&apos;t be changed until then.
                           </p>
@@ -180,7 +186,11 @@ export function HouseDetailsCard({
               <div key={`sold-${houseKey(sold)}`} className="rounded-lg border bg-muted/30 p-3 opacity-80">
                 <HouseRow
                   house={sold}
-                  label={`Sold${sold.soldTo ? ` to ${sold.soldTo}` : ""} · ${formatDateTime(sold.soldAt)} (${timeAgo(sold.soldAt)})`}
+                  label={
+                    sold.transferredOn
+                      ? `Sold${sold.soldTo ? ` to ${sold.soldTo}` : ""} · ownership transferred on ${formatDate(sold.transferredOn)}`
+                      : `Sold${sold.soldTo ? ` to ${sold.soldTo}` : ""} · ${formatDateTime(sold.soldAt)} (${timeAgo(sold.soldAt)})`
+                  }
                   badge={<SoldOutBadge />}
                 />
               </div>
@@ -221,7 +231,7 @@ export function HouseDetailsCard({
           onOpenChange={(next) => !next && setHandingOver(undefined)}
         />
       )}
-      {owner && occupancyOf && (
+      {canSetOccupancy && occupancyOf && (
         <OccupancyDialog
           key={`occupancy-${formKey}`}
           houses={houses.map((house) => ({
@@ -230,7 +240,8 @@ export function HouseDetailsCard({
               house.occupancyRequest?.status === REQUEST_STATUS.PENDING ? house.occupancyRequest.occupancy : null,
           }))}
           house={occupancyOf}
-          needsApproval
+          // Admins' own changes apply straight away; owners and committee members send a request.
+          needsApproval={!applyDirectly}
           open
           onOpenChange={(next) => !next && setOccupancyOf(undefined)}
         />
@@ -608,6 +619,15 @@ function OccupancyRow({ house, locked = false, onChange }: { house: MyHouseItem;
             Requested {OCCUPANCY_LABELS[request.occupancy]} · {formatDateTime(request.createdAt)} ({timeAgo(request.createdAt)})
           </span>
           <RequestStatusBadge status={request.status} />
+          {/* Rented: the tenant to be invited with the change. */}
+          {request.person && (
+            <span className="flex w-full flex-wrap items-center gap-x-1.5 text-muted-foreground">
+              <UserRoundIcon className="size-3.5 shrink-0" />
+              Tenant: <span className="font-medium text-foreground">{`${request.person.firstName} ${request.person.lastName}`}</span>·{" "}
+              {request.person.email}
+              {request.rentedFrom && <> · rented from {formatDate(request.rentedFrom)}</>}
+            </span>
+          )}
           {request.status === REQUEST_STATUS.REJECTED && (
             <span className="w-full text-destructive">
               {request.reviewedBy &&
@@ -615,6 +635,23 @@ function OccupancyRow({ house, locked = false, onChange }: { house: MyHouseItem;
               {request.rejectionReason || "No reason given."}
             </span>
           )}
+        </div>
+      )}
+      {/* Tenants living in the house now. */}
+      {house.tenants.length > 0 && (
+        <div className="space-y-2 rounded-md bg-muted/40 p-3">
+          <p className="text-xs text-muted-foreground">{house.tenants.length === 1 ? "Tenant" : "Tenants"}</p>
+          {house.tenants.map((tenant) => (
+            <div key={tenant.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+              <UserRoundIcon className="size-4 shrink-0 text-muted-foreground" />
+              <span className="font-medium">{tenant.fullName}</span>
+              <span className="break-all text-muted-foreground">{tenant.email}</span>
+              {tenant.rentedFrom && (
+                <span className="text-muted-foreground">· rented from {formatDate(tenant.rentedFrom)}</span>
+              )}
+              {tenant.invited && <RequestStatusBadge status={REQUEST_STATUS.PENDING} label="Invited" />}
+            </div>
+          ))}
         </div>
       )}
     </div>

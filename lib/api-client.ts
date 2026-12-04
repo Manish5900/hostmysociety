@@ -27,3 +27,4 @@ const withJsonBody = (method: string, body?: unknown): RequestInit => ({
 export const apiGet = <T = unknown>(url: string) => request<T>(url)
 export const apiPost = <T = unknown>(url: string, body?: unknown) => request<T>(url, withJsonBody("POST", body))
 export const apiPatch = <T = unknown>(url: string, body?: unknown) => request<T>(url, withJsonBody("PATCH", body))
+export const apiPut = <T = unknown>(url: string, body?: unknown) => request<T>(url, withJsonBody("PUT", body))

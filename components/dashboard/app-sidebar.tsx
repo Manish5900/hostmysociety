@@ -30,7 +30,7 @@ export function AppSidebar({ role }: { role: UserRole }) {
         <SidebarMenu>
           <SidebarMenuItem>
             {/* Brand only: a plain div, with the button's hover/press styles neutralised. */}
-            <SidebarMenuButton
+            {/* <SidebarMenuButton
               size="lg"
               render={<div />}
               className="cursor-default hover:bg-transparent hover:text-sidebar-foreground active:bg-transparent active:text-sidebar-foreground"
@@ -41,7 +41,7 @@ export function AppSidebar({ role }: { role: UserRole }) {
               <div className="grid flex-1 text-left text-lg leading-tight">
                 <span className="truncate font-semibold">SocietyHub</span>
               </div>
-            </SidebarMenuButton>
+            </SidebarMenuButton> */}
           </SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>

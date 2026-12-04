@@ -4,7 +4,13 @@ import type { Occupancy } from "@/lib/constants/requests"
 export type HouseRef = { block?: string | null; houseNumber: string }
 
 /** One of a member's houses. Owners also track who lives in it. */
-export type MemberHouse = { block: string | null; houseNumber: string; occupancy: Occupancy | null }
+export type MemberHouse = {
+  block: string | null
+  houseNumber: string
+  occupancy: Occupancy | null
+  /** Tenants: the day they rent this house from (ISO). */
+  rentedFrom: string | null
+}
 
 /** Anything with house fields (a member's house, a request); missing parts never match. */
 type HouseLike = { block?: string | null; houseNumber?: string | null }
@@ -62,3 +68,13 @@ export const requestHouses = (request: RequestHouses): HouseRef[] =>
 /** The first house plus `moreHouses` from an invite / join / add-house payload. */
 export const payloadHouses = (values: { block?: string | null; houseNumber?: string | null; moreHouses?: readonly HouseRef[] }) =>
   requestHouses({ houses: [{ block: values.block, houseNumber: values.houseNumber }, ...(values.moreHouses ?? [])] })
+
+/** Written exactly the same (unlike `sameHouse`, "02" and "2" differ): to tell a re-typed house from no change. */
+export const exactSameHouse = (a: HouseLike | null | undefined, b: HouseLike | null | undefined) =>
+  !!a?.houseNumber &&
+  (a.houseNumber ?? "").trim() === (b?.houseNumber ?? "").trim() &&
+  (a.block ?? "").trim() === (b?.block ?? "").trim()
+
+/** Same canonical key for "A-01", "a-1" and "A-001": for matching houses across members, requests and the structure. */
+export const canonicalHouseKey = (house: HouseLike) =>
+  `${normalizeBlock(house.block)}|${normalizeHouseNumber(house.houseNumber ?? "")}`

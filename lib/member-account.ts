@@ -3,7 +3,7 @@ import { ApiError } from "@/lib/api"
 import { hashPassword } from "@/lib/auth/password"
 import { SOCIETY_STATUS } from "@/lib/constants/config"
 import { formatHouse, type Occupancy } from "@/lib/constants/requests"
-import { isHouseRole, USER_ROLE_LABELS, type UserRole } from "@/lib/constants/roles"
+import { isHouseRole, USER_ROLE_LABELS, UserRole } from "@/lib/constants/roles"
 import { connectDB } from "@/lib/db"
 import { sendMemberInviteEmail } from "@/lib/mail"
 import { findHouse, sameHouse, type HouseRef } from "@/lib/houses"
@@ -23,8 +23,8 @@ export type NewMember = {
   lastName: string
   email: string
   role: UserRole
-  /** Houses they get (owners: with who lives there). */
-  houses?: (HouseRef & { occupancy?: Occupancy | null })[]
+  /** Houses they get (owners: with who lives there; tenants: since when they rent it). */
+  houses?: (HouseRef & { occupancy?: Occupancy | null; rentedFrom?: Date | null })[]
   invitedBy?: Types.ObjectId | string | null
 }
 
@@ -82,6 +82,7 @@ export async function createMemberAccount(society: SocietyRef, values: NewMember
         block: house.block || undefined,
         houseNumber: house.houseNumber,
         occupancy: house.occupancy || undefined,
+        rentedFrom: house.rentedFrom ?? undefined,
       })),
       invitedBy: values.invitedBy,
     })
@@ -127,35 +128,70 @@ export function assertHouseFree(member: UserDocument, house: HouseRef) {
 }
 
 /**
- * Throws if any of the houses is already linked to another active member of the society ("01" and "1"
- * count as the same house). Used where a house is set without anyone reviewing it (admins' own houses).
+ * Roles that hold a house: at most one per house. Tenants live in a holder's house, so they never conflict
+ * (and a house may have several tenants). Security and others have no house.
  */
-export async function assertHousesUnclaimed(
+export const isHouseHolder = (role: string) =>
+  role === UserRole.Owner || role === UserRole.Admin || role === UserRole.CommitteeMember
+
+/** Shown to owners, tenants and the public join link: never names who has the house. */
+export const houseTakenMessage = (label: string) =>
+  `${label} is already registered in this society. A house can have only one owner. If this looks wrong, please contact your society admin.`
+
+/** Field-error path of the n-th house in a payload: the first house, then `moreHouses.<i>`. */
+const housePath = (index: number) => (index === 0 ? "houseNumber" : `moreHouses.${index - 1}.houseNumber`)
+
+/**
+ * Throws if `role` holds a house (owner, admin, committee member) and any of the houses already has a holder:
+ * another active member of the society. "01" and "1" count as the same house. Members in `except`
+ * (e.g. the owner a house is being handed over from, or the member themselves) are ignored.
+ * `reveal`: name the current holder in the error (only for super admin / admin / committee callers).
+ */
+export async function assertHousesAvailable(
   societyId: Types.ObjectId | string,
+  role: string,
   houses: readonly HouseRef[],
-  exceptUserId: Types.ObjectId | string
+  except: readonly unknown[] = [],
+  { reveal = false }: { reveal?: boolean } = {}
 ) {
+  if (!isHouseHolder(role) || !houses.length) return
   await connectDB()
+  const skip = new Set(except.filter(Boolean).map(String))
   // Societies are small: compare in code so differently written numbers ("01" / "1") still match.
-  const others = await User.find({ society: societyId, isActive: true, _id: { $ne: exceptUserId }, "houses.0": { $exists: true } })
-    .select("firstName lastName role houses")
+  const holders = await User.find({
+    society: societyId,
+    isActive: true,
+    role: { $in: [UserRole.Owner, UserRole.Admin, UserRole.CommitteeMember] },
+    "houses.0": { $exists: true },
+  }).select("firstName lastName role houses")
   houses.forEach((house, index) => {
-    const holder = others.find((other) => findHouse(other.houses, house))
+    const holder = holders.find((other) => !skip.has(String(other._id)) && findHouse(other.houses, house))
     if (!holder) return
+    const label = formatHouse(house.block, house.houseNumber)
     const linked = findHouse(holder.houses, house)!
     throw new ApiError(
       409,
-      `${formatHouse(house.block, house.houseNumber)} is already linked to ${holder.fullName} (${USER_ROLE_LABELS[holder.role as UserRole]}) as ${formatHouse(linked.block, linked.houseNumber)}`,
-      { [index === 0 ? "houseNumber" : `moreHouses.${index - 1}.houseNumber`]: ["Already linked to another member"] }
+      reveal
+        ? `${label} already belongs to ${holder.fullName} (${USER_ROLE_LABELS[holder.role as UserRole]}) as ${formatHouse(linked.block, linked.houseNumber)}. A house can have only one owner.`
+        : houseTakenMessage(label),
+      { [housePath(index)]: [reveal ? "Already belongs to another member" : "Already registered"] }
     )
   })
 }
 
 /** Adds verified houses to a member (all or none: throws if they already have any of them). */
-export async function addHouses(member: UserDocument, houses: readonly (HouseRef & { occupancy?: Occupancy | null })[]) {
+export async function addHouses(
+  member: UserDocument,
+  houses: readonly (HouseRef & { occupancy?: Occupancy | null; rentedFrom?: Date | null })[]
+) {
   houses.forEach((house) => assertHouseFree(member, house))
   for (const house of houses) {
-    member.houses.push({ block: house.block || undefined, houseNumber: house.houseNumber, occupancy: house.occupancy || undefined })
+    member.houses.push({
+      block: house.block || undefined,
+      houseNumber: house.houseNumber,
+      occupancy: house.occupancy || undefined,
+      rentedFrom: house.rentedFrom ?? undefined,
+    })
   }
   // Bought back a house they sold earlier: it's theirs again, not "sold".
   member.set({ soldHouses: member.soldHouses.filter((sold) => !houses.some((house) => sameHouse(sold, house))) })
@@ -163,19 +199,33 @@ export async function addHouses(member: UserDocument, houses: readonly (HouseRef
 }
 
 /**
- * Takes a house away from a member; with no houses left the account is deactivated.
- * With `soldTo` (an owner's Change owner) the house stays on their profile as sold while they keep other houses.
+ * Takes a house away from a member; with no houses left the account is deactivated (unless `keepAccount`:
+ * admins and committee members stay staff without a house).
+ * With `soldTo` (Change owner) the house stays on their profile as sold while they keep other houses.
  */
-export async function removeHouse(member: UserDocument, house: HouseRef, { soldTo }: { soldTo?: string } = {}) {
+export async function removeHouse(
+  member: UserDocument,
+  house: HouseRef,
+  { soldTo, transferredOn, keepAccount = false }: { soldTo?: string; transferredOn?: Date | null; keepAccount?: boolean } = {}
+) {
   const removed = findHouse(member.houses, house)
   if (!removed) throw new ApiError(409, `${member.fullName} no longer has this house`)
   const rest = member.houses.filter((item) => item !== removed)
-  if (!rest.length) return deactivateMember(member)
+  if (!rest.length && !keepAccount) return deactivateMember(member)
   member.set({ houses: rest })
-  if (soldTo !== undefined) {
+  if (soldTo !== undefined && (rest.length || keepAccount)) {
     const others = member.soldHouses.filter((sold) => !sameHouse(sold, removed))
     member.set({
-      soldHouses: [...others, { block: removed.block || undefined, houseNumber: removed.houseNumber, soldAt: new Date(), soldTo }],
+      soldHouses: [
+        ...others,
+        {
+          block: removed.block || undefined,
+          houseNumber: removed.houseNumber,
+          soldAt: new Date(),
+          soldTo,
+          transferredOn: transferredOn ?? undefined,
+        },
+      ],
     })
   }
   await member.save()

@@ -91,6 +91,8 @@ export const raiseRequestSchema = z.discriminatedUnion("type", [
     memberId: objectId,
     house: houseRefSchema.optional(),
     person: personSchema,
+    /** Change owner: the day ownership was legally transferred ("YYYY-MM-DD"); required for owners. */
+    transferDate: z.iso.date({ error: "Pick a valid date" }).optional(),
     note,
   }),
   // `memberId`: the owner whose occupancy changes (committee, admin); owners leave it out for their own houses.
@@ -101,9 +103,30 @@ export const raiseRequestSchema = z.discriminatedUnion("type", [
     memberId: objectId.optional(),
     house: houseRefSchema.optional(),
     tenant: personSchema.optional(),
+    /** Rented: the day the house is rented from ("YYYY-MM-DD"); required with `tenant`. */
+    rentedFrom: z.iso.date({ error: "Pick a valid date" }).optional(),
     note,
   }),
 ])
+
+/**
+ * Editing a pending request. Which fields apply depends on its type (the rest are ignored):
+ * houses (house add/change, adds), `person` (adds, changes), `transferDate` (change owner),
+ * `occupancy` + `tenant` (occupancy change), `note` (all).
+ */
+export const editRequestSchema = z
+  .object({
+    block: block.optional(),
+    houseNumber: houseNumber.optional(),
+    moreHouses: moreHousesSchema,
+    person: personSchema.optional(),
+    transferDate: z.iso.date({ error: "Pick a valid date" }).optional(),
+    occupancy: z.enum(Object.values(OCCUPANCY)).optional(),
+    tenant: personSchema.optional(),
+    rentedFrom: z.iso.date({ error: "Pick a valid date" }).optional(),
+    note,
+  })
+  .superRefine(refineNoDuplicateHouses)
 
 export const reviewRequestSchema = z.object({
   action: z.enum(["approve", "reject"]),
@@ -129,5 +152,7 @@ export type HouseRefValues = z.output<typeof houseRefSchema>
 export type PersonValues = z.output<typeof personSchema>
 export type RaiseRequestInput = z.input<typeof raiseRequestSchema>
 export type RaiseRequestValues = z.output<typeof raiseRequestSchema>
+export type EditRequestInput = z.input<typeof editRequestSchema>
+export type EditRequestValues = z.output<typeof editRequestSchema>
 export type ReviewRequestValues = z.output<typeof reviewRequestSchema>
 export type ListRequestsQuery = z.output<typeof listRequestsQuerySchema>

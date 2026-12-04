@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils"
 const ACTION_STYLE: Record<RequestLogAction, { icon: LucideIcon; className: string }> = {
   created: { icon: PlusIcon, className: "bg-muted text-muted-foreground" },
   updated: { icon: PencilIcon, className: "bg-muted text-muted-foreground" },
+  edited: { icon: PencilIcon, className: "bg-primary/10 text-primary dark:bg-primary/20 dark:text-brand-900" },
   approved: { icon: CheckIcon, className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400" },
   rejected: { icon: XIcon, className: "bg-destructive/15 text-destructive" },
 }
